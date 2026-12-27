@@ -1126,7 +1126,9 @@ async fn verify_user_management(db: &DatabaseConnection) -> TestResult {
             },
         )
         .await?;
-    assert_eq!(role_only.token_version, 1);
+    // Role change bumps token_version to revoke live JWTs.
+    assert_eq!(role_only.role, UserRole::FinanceApprover);
+    assert_eq!(role_only.token_version, 2);
 
     let updated = repo
         .update(
@@ -1142,7 +1144,8 @@ async fn verify_user_management(db: &DatabaseConnection) -> TestResult {
     assert_eq!(updated.role, UserRole::FinanceApprover);
     assert!(!updated.is_active);
     assert_eq!(updated.password_hash, "hash-reviewer-2");
-    assert_eq!(updated.token_version, 2);
+    // A multi-field patch bumps token_version once, not once per changed field.
+    assert_eq!(updated.token_version, 3);
 
     // Promote reviewer back to active admin only after checking last-active-admin guard
     let other_admins: Vec<_> = listed
