@@ -20,19 +20,17 @@ fn get_fenced_entry_mut<'a>(
     id: Uuid,
     worker_id: &str,
 ) -> Result<&'a mut NotificationOutboxEntry, DomainError> {
-    let Some(entry) = entries.get_mut(&id) else {
-        return Err(DomainError::Conflict(format!(
-            "notification outbox {id} lease lost or not processing for worker '{worker_id}'"
-        )));
-    };
-    if entry.status != NotificationStatus::Processing
-        || entry.locked_by.as_deref() != Some(worker_id)
-    {
-        return Err(DomainError::Conflict(format!(
-            "notification outbox {id} lease lost or not processing for worker '{worker_id}'"
-        )));
-    }
-    Ok(entry)
+    entries
+        .get_mut(&id)
+        .filter(|entry| {
+            entry.status == NotificationStatus::Processing
+                && entry.locked_by.as_deref() == Some(worker_id)
+        })
+        .ok_or_else(|| {
+            DomainError::Conflict(format!(
+                "notification outbox {id} lease lost or not processing for worker '{worker_id}'"
+            ))
+        })
 }
 
 /// Thread-safe in-memory [`NotificationOutboxRepository`] matching PostgreSQL semantics.

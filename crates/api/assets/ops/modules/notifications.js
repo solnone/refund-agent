@@ -59,15 +59,14 @@ function updateBatchRetryButton() {
 }
 
 export function initNotificationsPagination() {
-  bindPagerControls("notifications", notificationsPager, loadNotifications);
-}
-
-export function onNotificationStatusFilterChange() {
-  notificationsPager.page = 0;
-  loadNotifications();
+  bindPagerControls("notifications", notificationsPager, loadNotifications, {
+    filterSelectId: "notificationStatusFilter",
+  });
 }
 
 export function resetNotificationsView() {
+  const filterEl = document.getElementById("notificationStatusFilter");
+  if (filterEl) filterEl.value = "DEAD_LETTER";
   currentPageNotifications = [];
   batchRetrying = false;
   resetPager("notifications", notificationsPager);
@@ -92,16 +91,18 @@ export async function loadNotifications() {
       currentPageNotifications = [];
       updateBatchRetryButton();
     },
-    renderRows: ({ tbody, rows, role }) => {
+    onRowsLoaded: (rows) => {
       currentPageNotifications = rows;
       updateBatchRetryButton();
-      if (rows.length === 0) return;
-
+    },
+    renderRows: ({ tbody, rows, role }) => {
       const allowRetry = canRetryNotifications(role);
       tbody.innerHTML = rows
         .map((n) => {
           const id = escapeHtml(n.id);
-          const caseId = n.case_id ? escapeHtml(n.case_id) : "";
+          const rawCaseId = n.case_id ? String(n.case_id) : "";
+          const caseId = rawCaseId ? escapeHtml(rawCaseId) : "";
+          const caseShortId = rawCaseId ? escapeHtml(rawCaseId.slice(0, 8)) : "";
           const caseBtn = caseId
             ? `<button type="button" class="secondary" data-action="inspect-case" data-case-id="${caseId}">檢視案件</button>`
             : "";
@@ -112,14 +113,14 @@ export async function loadNotifications() {
           const msgSnippet = String(n.message || "").slice(0, 60);
           const timeLabel = n.sent_at
             ? `送達：${escapeHtml(n.sent_at)}`
-            : `下次重試：${escapeHtml(n.next_attempt_at)}`;
+            : `下次重試：${escapeHtml(n.next_attempt_at || "—")}`;
           return `
       <tr>
         <td>${statusBadge(n.status)}</td>
         <td><code>${escapeHtml(n.event_kind)}</code></td>
         <td>
           <div><code>${escapeHtml(n.recipient_id)}</code></div>
-          <div class="muted">${caseId ? `案件 ${caseId.slice(0, 8)}` : "無關聯案件"}</div>
+          <div class="muted">${caseId ? `案件 ${caseShortId}` : "無關聯案件"}</div>
         </td>
         <td>
           <div>${escapeHtml(String(n.attempt_count ?? 0))} / ${escapeHtml(String(n.max_attempts ?? 0))}</div>
@@ -129,10 +130,10 @@ export async function loadNotifications() {
           <div class="reason" title="${escapeHtml(n.last_error || "—")}">${escapeHtml(n.last_error || "—")}</div>
           <div class="muted reason" title="${escapeHtml(n.message || "")}">${escapeHtml(msgSnippet)}</div>
         </td>
-        <td class="row">
+        <td><div class="row">
           ${retryBtn}
           ${caseBtn}
-        </td>
+        </div></td>
       </tr>`;
         })
         .join("");
@@ -192,8 +193,10 @@ export async function batchRetryVisibleNotifications() {
     }
   } finally {
     batchRetrying = false;
+    updateBatchRetryButton();
   }
 
-  out({ attempted: targets.length, succeeded, failed, results });
+  if (!getJwtToken()) return;
+  out({ attempted: results.length, succeeded, failed, results });
   await loadNotifications();
 }

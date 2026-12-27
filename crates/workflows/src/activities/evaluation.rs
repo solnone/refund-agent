@@ -54,7 +54,7 @@ pub(super) async fn run_evaluate_and_prepare(
         );
     }
     let (final_case, approval_task_id, customer_message) =
-        finalize_evaluation_state(act, input, &case, &eligibility, now).await?;
+        finalize_evaluation_state(act, input, case, &eligibility, now).await?;
 
     append_case_audit(
         &act.audit_logs,
@@ -65,6 +65,7 @@ pub(super) async fn run_evaluate_and_prepare(
             "order_no": order.order_no,
             "amount_minor": amount.minor(),
             "currency": amount.currency().as_str(),
+            "customer_summary": input.customer_summary,
             "eligibility": &eligibility,
             "approval_task_id": approval_task_id,
         }),
@@ -182,7 +183,7 @@ async fn ensure_case_status(
 async fn finalize_evaluation_state(
     act: &RefundActivities,
     input: &EvaluateCaseInput,
-    case: &RefundCase,
+    case: RefundCase,
     eligibility: &EligibilityOutcome,
     now: DateTime<Utc>,
 ) -> Result<(RefundCase, Option<Uuid>, String), ActivityError> {
@@ -190,7 +191,7 @@ async fn finalize_evaluation_state(
         EligibilityOutcome::EligibleAutoApprove { risk_level, .. } => {
             let updated = ensure_case_status(
                 &act.cases,
-                case.clone(),
+                case,
                 &[RefundCaseStatus::RefundExecuting],
                 RefundCaseStatus::RefundExecuting,
                 Some(*risk_level),
@@ -209,7 +210,7 @@ async fn finalize_evaluation_state(
         } => {
             let updated = ensure_case_status(
                 &act.cases,
-                case.clone(),
+                case,
                 &[
                     RefundCaseStatus::PendingHumanApproval,
                     RefundCaseStatus::EscalatedApproval,
@@ -230,7 +231,7 @@ async fn finalize_evaluation_state(
         EligibilityOutcome::Ineligible { reason, .. } => {
             let updated = ensure_case_status(
                 &act.cases,
-                case.clone(),
+                case,
                 &[RefundCaseStatus::AutoRejected],
                 RefundCaseStatus::AutoRejected,
                 None,

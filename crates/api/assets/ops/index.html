@@ -299,7 +299,7 @@
   </div>
 
   <dialog id="resetPasswordDialog" class="modal-dialog" closedby="any" aria-labelledby="resetPasswordTitle">
-    <form id="resetPasswordForm" method="dialog" novalidate>
+    <form id="resetPasswordForm" novalidate>
       <h1 id="resetPasswordTitle" class="modal-title">重設帳號密碼</h1>
       <p class="muted">目標帳號：<strong id="resetPasswordTargetEmail"></strong></p>
       <label class="modal-field" for="resetPasswordInput">
@@ -311,7 +311,6 @@
           minlength="12"
           maxlength="128"
           required
-          autofocus
         />
       </label>
       <p id="resetPasswordError" class="modal-error" aria-live="polite"></p>
@@ -323,7 +322,7 @@
   </dialog>
 
   <dialog id="decisionDialog" class="modal-dialog" closedby="any" aria-labelledby="decisionDialogTitle">
-    <form id="decisionForm" method="dialog" novalidate>
+    <form id="decisionForm" novalidate>
       <h1 id="decisionDialogTitle" class="modal-title">審核決策確認</h1>
       <p class="muted">操作：<strong id="decisionDialogAction"></strong> · 任務：<code id="decisionDialogTaskId"></code></p>
       <label class="modal-field" for="decisionNoteInput">
@@ -339,7 +338,7 @@
   </dialog>
 
   <dialog id="manualResolveDialog" class="modal-dialog" closedby="any" aria-labelledby="manualResolveTitle">
-    <form id="manualResolveForm" method="dialog" novalidate>
+    <form id="manualResolveForm" novalidate>
       <h1 id="manualResolveTitle" class="modal-title">異常案件人工結案</h1>
       <p class="muted">結案動作：<strong id="manualResolveAction"></strong> · 案件：<code id="manualResolveCaseId"></code></p>
       <label class="modal-field" id="manualReferenceField" for="manualReferenceInput">

@@ -100,19 +100,6 @@ impl AuditLogRepository for InMemoryAuditLogRepository {
         self.append_sync(entry)
     }
 
-    async fn list_by_entity(
-        &self,
-        entity_type: &str,
-        entity_id: &str,
-    ) -> Result<Vec<AuditLogEntry>, DomainError> {
-        let guard = self.entries.lock().map_err(|e| lock_err(&e))?;
-        Ok(guard
-            .iter()
-            .filter(|e| e.entity_type == entity_type && e.entity_id == entity_id)
-            .cloned()
-            .collect())
-    }
-
     async fn list_by_entity_after_id(
         &self,
         entity_type: &str,
@@ -130,19 +117,13 @@ impl AuditLogRepository for InMemoryAuditLogRepository {
             .collect())
     }
 
-    async fn list_all_ordered(&self, limit: u64) -> Result<Vec<AuditLogEntry>, DomainError> {
-        let guard = self.entries.lock().map_err(|e| lock_err(&e))?;
-        let max_len = usize::try_from(limit).unwrap_or(usize::MAX);
-        Ok(guard.iter().take(max_len).cloned().collect())
-    }
-
     async fn list_after_id(
         &self,
         after_id: i64,
         limit: u64,
     ) -> Result<Vec<AuditLogEntry>, DomainError> {
         let guard = self.entries.lock().map_err(|e| lock_err(&e))?;
-        let max_len = usize::try_from(limit).unwrap_or(usize::MAX);
+        let max_len = usize::try_from(limit.max(1)).unwrap_or(usize::MAX);
         Ok(guard
             .iter()
             .filter(|e| e.id > after_id)
@@ -160,8 +141,10 @@ impl AuditLogRepository for InMemoryAuditLogRepository {
         }
         let guard = self.entries.lock().map_err(|e| lock_err(&e))?;
         let mut anchors = HashMap::new();
-        for entry in guard.iter().filter(|e| e.id <= up_to_id) {
-            anchors.insert(entry.shard_id, entry.entry_hash.clone());
+        for entry in guard.iter().rev().filter(|e| e.id <= up_to_id) {
+            anchors
+                .entry(entry.shard_id)
+                .or_insert_with(|| entry.entry_hash.clone());
         }
         Ok(anchors)
     }

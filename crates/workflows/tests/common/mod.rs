@@ -75,7 +75,7 @@ pub async fn setup_harness() -> TestResult<WorkflowTestHarness> {
         orders.clone(),
         cases.clone(),
         audit_logs.clone(),
-        policy.clone(),
+        policy,
     ));
 
     let activities = RefundActivities {
@@ -87,7 +87,7 @@ pub async fn setup_harness() -> TestResult<WorkflowTestHarness> {
         settlement,
         audit_logs: audit_logs.clone(),
         attachments: attachments.clone(),
-        attachment_storage: attachment_storage.clone(),
+        attachment_storage,
         line_content_fetcher: line_content_fetcher.clone(),
         payment_gateway: gateway.clone(),
         line_notifier: line_notifier.clone(),

@@ -16,8 +16,6 @@ use tokio::sync::OwnedMutexGuard;
 
 use crate::config::{DEFAULT_SESSION_LOCK_TIMEOUT_MS, MIN_SESSION_LOCK_TIMEOUT_MS};
 
-const IN_MEMORY_LOCK_PRUNE_THRESHOLD: usize = 1_024;
-
 /// Derives a deterministic 64-bit `PostgreSQL` advisory lock key scoped to a customer's session routing.
 pub fn compute_session_lock_key(customer_line_id: &str) -> i64 {
     let mut hasher = Sha256::new();
@@ -126,10 +124,11 @@ impl CustomerSessionLock for InMemoryCustomerSessionLock {
         customer_line_id: &str,
     ) -> Result<Box<dyn SessionLockGuard>, DomainError> {
         let mutex = {
-            let mut guard = self.locks.lock().map_err(|err| {
-                DomainError::Infrastructure(format!("session lock map poisoned: {err}"))
-            })?;
-            if guard.len() >= IN_MEMORY_LOCK_PRUNE_THRESHOLD {
+            let mut guard = self
+                .locks
+                .lock()
+                .map_err(|err| crate::internal::lock_err("session lock map", err))?;
+            if guard.len() >= crate::internal::IN_MEMORY_PRUNE_THRESHOLD {
                 guard.retain(|_, mutex| Arc::strong_count(mutex) > 1);
             }
             Arc::clone(

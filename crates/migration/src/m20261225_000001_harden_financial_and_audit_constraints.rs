@@ -3,9 +3,6 @@
 
 use sea_orm_migration::prelude::*;
 
-#[derive(DeriveMigrationName)]
-pub struct Migration;
-
 const UP_SQL: &str = "\
 ALTER TABLE orders DROP CONSTRAINT IF EXISTS chk_orders_amounts_valid;
 ALTER TABLE orders ADD CONSTRAINT chk_orders_amounts_valid
@@ -68,19 +65,4 @@ ALTER TABLE refund_cases DROP CONSTRAINT IF EXISTS chk_refund_cases_version_posi
 ALTER TABLE refund_cases DROP CONSTRAINT IF EXISTS chk_refund_cases_amount_valid;
 ALTER TABLE orders DROP CONSTRAINT IF EXISTS chk_orders_amounts_valid;";
 
-#[allow(elided_lifetimes_in_paths)]
-#[async_trait::async_trait]
-impl MigrationTrait for Migration {
-    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager.get_connection().execute_unprepared(UP_SQL).await?;
-        Ok(())
-    }
-
-    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager
-            .get_connection()
-            .execute_unprepared(DOWN_SQL)
-            .await?;
-        Ok(())
-    }
-}
+sql_migration!(UP_SQL, DOWN_SQL);

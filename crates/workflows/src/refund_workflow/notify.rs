@@ -1,6 +1,9 @@
 //! Terminal case completion and durable/ephemeral customer notification dispatch helpers.
 
-use domain::{NotificationEventKind, RefundCaseStatus, canonical_case_notification_dedupe_key};
+use domain::{
+    NotificationEventKind, RefundCaseStatus, canonical_case_notification_dedupe_key,
+    canonical_case_round_notification_dedupe_key,
+};
 use temporalio_sdk::{ActivityExecutionError, WorkflowContext, WorkflowResult};
 use uuid::Uuid;
 
@@ -49,8 +52,9 @@ pub(super) fn warn_non_replay_activity_error(
     message: &str,
 ) {
     if !ctx.is_replaying() {
-        let workflow_id = ctx.state(|s| s.workflow_id.clone());
-        tracing::warn!(workflow_id = %workflow_id, error = %err, "{message}");
+        ctx.state(|s| {
+            tracing::warn!(workflow_id = %s.workflow_id, error = %err, "{message}");
+        });
     }
 }
 
@@ -158,7 +162,7 @@ pub(super) async fn notify_case_milestone(
     round: u32,
     message: &str,
 ) -> WorkflowResult<()> {
-    let dedupe_key = format!("case:{case_id}:{}:r{round}", event_kind.as_str());
+    let dedupe_key = canonical_case_round_notification_dedupe_key(case_id, event_kind, round);
     notify_customer_durable(ctx, message, case_id, event_kind, dedupe_key).await
 }
 
@@ -195,16 +199,15 @@ async fn dispatch_customer_notification(
             traceparent: s.traceparent.clone(),
         }
     });
-    match ctx
-        .execute_activity(
+    match super::non_cancelled_error(
+        ctx.execute_activity(
             RefundActivities::notify_line_customer,
             notify_input,
             standard_activity_options(NOTIFY_ACTIVITY_TIMEOUT_SECS),
         )
-        .await
-    {
+        .await,
+    )? {
         Ok(()) => Ok(()),
-        Err(err @ ActivityExecutionError::Cancelled(_)) => Err(err.into()),
         Err(err) => {
             let msg = if has_outbox {
                 "durable LINE notification failed after quick retries; queued in notification_outbox for async relay"

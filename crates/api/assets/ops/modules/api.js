@@ -130,12 +130,17 @@ export function formatBytes(bytes) {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+const ALLOWED_RISK_BADGES = new Set(["low", "medium", "high", "critical"]);
+
 export function riskBadge(risk) {
   const label = String(risk ?? "UNKNOWN").toUpperCase();
-  return `<span class="badge ${escapeHtml(label.toLowerCase())}">${escapeHtml(label)}</span>`;
+  const cls = label.toLowerCase();
+  const badgeCls = ALLOWED_RISK_BADGES.has(cls) ? `badge ${cls}` : "badge";
+  return `<span class="${badgeCls}">${escapeHtml(label)}</span>`;
 }
 
-export function renderDecisionButtons(safeTaskId) {
+export function renderDecisionButtons(taskId) {
+  const safeTaskId = escapeHtml(taskId);
   return `<button type="button" class="approve" data-action="decide" data-task-id="${safeTaskId}" data-decision="APPROVE">核准</button>
     <button type="button" class="reject" data-action="decide" data-task-id="${safeTaskId}" data-decision="REJECT">拒絕</button>
     <button type="button" class="info" data-action="decide" data-task-id="${safeTaskId}" data-decision="REQUEST_INFO">要求補件</button>`;

@@ -189,7 +189,7 @@ async fn wait_and_apply_human_decision(
     let decided_before_sla =
         wait_condition_with_timeout(ctx, sla_secs, |s| s.pending_decision.is_some()).await?;
 
-    if !decided_before_sla {
+    if !decided_before_sla && ctx.state(|s| s.pending_decision.is_none()) {
         let escalate_input = ctx.state(|s| EscalateApprovalInput {
             workflow_id: s.workflow_id.clone(),
             trace_id: s.trace_id.clone(),

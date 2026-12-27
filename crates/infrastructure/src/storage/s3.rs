@@ -148,10 +148,14 @@ pub(crate) fn validate_s3_config_fields(
     }
     let host = extract_endpoint_host(&endpoint_url)?;
     let bucket = bucket_raw.trim().to_owned();
-    if bucket.is_empty() || bucket.contains('/') {
+    if bucket.is_empty()
+        || !bucket
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
+    {
         return Err(ConfigError::InvalidValue {
             key: "ATTACHMENT_S3_BUCKET",
-            reason: "must be a non-empty bucket name without '/'".to_owned(),
+            reason: "must be a non-empty ASCII name containing only [A-Za-z0-9._-]".to_owned(),
         });
     }
     let region = region_raw.trim().to_owned();
@@ -349,5 +353,39 @@ impl AttachmentStorage for S3CompatibleAttachmentStorage {
         }
         ensure_s3_success(resp, "DELETE").await?;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_s3_config_fields_rejects_invalid_bucket_chars() {
+        let key = SecretString::from("access-key".to_owned());
+        let secret = SecretString::from("secret-key".to_owned());
+        assert!(
+            validate_s3_config_fields(
+                "https://s3.example.com",
+                "refund-attachments.v1_prod",
+                "us-east-1",
+                &key,
+                &secret
+            )
+            .is_ok()
+        );
+        for bad in ["", "a/b", "my bucket", "bucket?x=1", "bucket#frag", "b%20c"] {
+            assert!(
+                validate_s3_config_fields(
+                    "https://s3.example.com",
+                    bad,
+                    "us-east-1",
+                    &key,
+                    &secret
+                )
+                .is_err(),
+                "expected invalid bucket '{bad}' to be rejected"
+            );
+        }
     }
 }

@@ -185,14 +185,18 @@ impl JwtService {
         primary_secret: SecretString,
         previous_keys: Vec<(String, SecretString)>,
     ) -> Result<Self, DomainError> {
-        let primary_kid = primary_kid.into();
-        let (primary_kid, normalized_previous) = crate::internal::normalize_rotated_keys(
+        let primary_kid = primary_kid.into().trim().to_owned();
+        validate_jwt_key(&primary_kid, &primary_secret)?;
+        crate::internal::validate_rotated_keys(
             &primary_kid,
-            previous_keys,
+            &previous_keys,
             validate_jwt_key,
             |dup| DomainError::Validation(format!("duplicate jwt key id '{dup}'")),
         )?;
-        validate_jwt_key(&primary_kid, &primary_secret)?;
+        let normalized_previous = previous_keys
+            .into_iter()
+            .map(|(kid, secret)| (kid.trim().to_owned(), secret))
+            .collect();
 
         let mut validation = Validation::new(Algorithm::HS256);
         validation.validate_exp = true;

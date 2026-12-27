@@ -4,9 +4,7 @@ use std::{pin::pin, time::Duration};
 
 use agent::{AgentAnalysisInput, ConversationTurn, RefundIntentDecision, TurnRole};
 use domain::RefundCaseStatus;
-use temporalio_sdk::{
-    ActivityExecutionError, CancellableFuture, WorkflowContext, WorkflowResult, workflows::select,
-};
+use temporalio_sdk::{CancellableFuture, WorkflowContext, WorkflowResult, workflows::select};
 
 use crate::{
     activities::RefundActivities,
@@ -74,8 +72,8 @@ async fn analyze_message_or_fallback(
     analysis_input: AgentAnalysisInput,
 ) -> WorkflowResult<LlmAnalysisStep> {
     let traceparent = ctx.state(|s| s.traceparent.clone());
-    match ctx
-        .execute_activity(
+    match super::non_cancelled_error(
+        ctx.execute_activity(
             RefundActivities::analyze_customer_message,
             AnalyzeMessageInput {
                 analysis_input,
@@ -83,13 +81,12 @@ async fn analyze_message_or_fallback(
             },
             llm_activity_options(),
         )
-        .await
-    {
+        .await,
+    )? {
         Ok(analysis) => {
             ctx.state_mut(|s| s.consecutive_llm_failures = 0);
             Ok(LlmAnalysisStep::Output(analysis))
         }
-        Err(err @ ActivityExecutionError::Cancelled(_)) => Err(err.into()),
         Err(err) => {
             if !ctx.is_replaying() {
                 metrics::counter!("llm_workflow_fallback_total").increment(1);
@@ -145,7 +142,7 @@ async fn expire_clarification_session(
 pub(super) async fn collect_and_analyze_intent(
     ctx: &mut WorkflowContext<RefundWorkflow>,
 ) -> WorkflowResult<IntentLoopOutcome> {
-    let timings = ctx.state(|s| s.timings.clone());
+    let timings = ctx.state(|s| s.timings);
 
     loop {
         let turns = ctx.state(|s| s.clarification_turns);
@@ -169,7 +166,11 @@ pub(super) async fn collect_and_analyze_intent(
             .await;
         };
 
-        let Some(message_text) = resolve_signal_message_text(ctx, &signal).await? else {
+        ctx.state_mut(|s| {
+            s.last_reply_token.clone_from(&signal.reply_token);
+            s.update_traceparent(signal.traceparent.as_deref());
+        });
+        let Some(message_text) = resolve_signal_message_text(ctx, signal).await? else {
             continue;
         };
         let sanitized_text = domain::redact_pii_string(&message_text);
@@ -177,8 +178,6 @@ pub(super) async fn collect_and_analyze_intent(
         let analysis_input = ctx.state_mut(|s| {
             s.phase = RefundCaseStatus::Analyzing;
             s.clarification_turns += 1;
-            s.last_reply_token.clone_from(&signal.reply_token);
-            s.update_traceparent(signal.traceparent.as_deref());
             let input = AgentAnalysisInput {
                 customer_line_id: s.customer_line_id.clone(),
                 trace_id: s.trace_id.clone(),
@@ -252,36 +251,31 @@ async fn record_and_notify_clarification(
 
 async fn resolve_signal_message_text(
     ctx: &mut WorkflowContext<RefundWorkflow>,
-    signal: &CustomerMessageSignal,
+    signal: CustomerMessageSignal,
 ) -> WorkflowResult<Option<String>> {
-    let Some(message_id) = signal.image_message_id.clone() else {
-        return Ok(Some(signal.text.clone()));
+    let Some(message_id) = signal.image_message_id else {
+        return Ok(Some(signal.text));
     };
 
-    let ingest_input = ctx.state_mut(|s| {
-        s.last_reply_token.clone_from(&signal.reply_token);
-        s.update_traceparent(signal.traceparent.as_deref());
-        IngestLineImageInput {
-            trace_id: s.trace_id.clone(),
-            event_id: signal.event_id.clone(),
-            workflow_id: s.workflow_id.clone(),
-            case_id: s.case_id,
-            customer_line_id: s.customer_line_id.clone(),
-            message_id,
-            traceparent: s.traceparent.clone(),
-        }
+    let ingest_input = ctx.state(|s| IngestLineImageInput {
+        trace_id: s.trace_id.clone(),
+        event_id: signal.event_id,
+        workflow_id: s.workflow_id.clone(),
+        case_id: s.case_id,
+        customer_line_id: s.customer_line_id.clone(),
+        message_id,
+        traceparent: s.traceparent.clone(),
     });
 
-    let outcome = match ctx
-        .execute_activity(
+    let outcome = match super::non_cancelled_error(
+        ctx.execute_activity(
             RefundActivities::ingest_line_image_attachment,
             ingest_input,
             standard_activity_options(STANDARD_ACTIVITY_TIMEOUT_SECS),
         )
-        .await
-    {
+        .await,
+    )? {
         Ok(outcome) => outcome,
-        Err(err @ ActivityExecutionError::Cancelled(_)) => return Err(err.into()),
         Err(err) => {
             super::notify::warn_non_replay_activity_error(
                 ctx,

@@ -64,7 +64,8 @@ pub struct TelemetryGuard {
 
 impl TelemetryGuard {
     /// Returns `true` when an OpenTelemetry OTLP tracer provider was installed and active.
-    pub const fn otel_enabled(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) const fn otel_enabled(&self) -> bool {
         self.tracer_provider.is_some()
     }
 }
@@ -173,7 +174,7 @@ pub fn attach_parent_traceparent(span: &tracing::Span, traceparent: Option<&str>
 
 /// Serializes the active `tracing` span's W3C Trace Context headers (`traceparent`, optional
 /// `tracestate`). Returns an empty list when no valid `OTel` span context is active.
-pub fn current_trace_headers() -> Vec<(String, String)> {
+pub(crate) fn current_trace_headers() -> Vec<(String, String)> {
     let mut carrier = HashMap::new();
     let cx = tracing::Span::current().context();
     TraceContextPropagator::new().inject_context(&cx, &mut carrier);
@@ -193,7 +194,9 @@ pub fn current_traceparent() -> Option<String> {
 
 /// Injects the active span's W3C `traceparent` (and optional `tracestate`) headers onto an
 /// outbound `reqwest` request builder.
-pub fn inject_current_trace_headers(mut req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+pub(crate) fn inject_current_trace_headers(
+    mut req: reqwest::RequestBuilder,
+) -> reqwest::RequestBuilder {
     for (key, value) in current_trace_headers() {
         req = req.header(key, value);
     }

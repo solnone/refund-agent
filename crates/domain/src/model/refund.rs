@@ -43,16 +43,19 @@ impl_str_enum!(RefundCaseStatus, "refund case status", {
 
 impl RefundCaseStatus {
     /// Status strings excluded from the rolling recent-refund risk count.
-    pub const EXCLUDED_FROM_RECENT_REFUND_COUNT_STRS: &'static [&'static str] =
-        &["AUTO_REJECTED", "HUMAN_REJECTED", "EXPIRED"];
+    pub const EXCLUDED_FROM_RECENT_REFUND_COUNT_STRS: &'static [&'static str] = &[
+        Self::AutoRejected.as_str(),
+        Self::HumanRejected.as_str(),
+        Self::Expired.as_str(),
+    ];
 
     /// Terminal status strings that accept no further workflow transitions.
     pub const TERMINAL_STATUS_STRS: &'static [&'static str] = &[
-        "AUTO_REJECTED",
-        "HUMAN_REJECTED",
-        "REFUNDED",
-        "FAILED_MANUAL_REVIEW",
-        "EXPIRED",
+        Self::AutoRejected.as_str(),
+        Self::HumanRejected.as_str(),
+        Self::Refunded.as_str(),
+        Self::FailedManualReview.as_str(),
+        Self::Expired.as_str(),
     ];
 
     /// Returns `true` if the case is currently awaiting or analyzing customer input.
@@ -170,7 +173,8 @@ impl_str_enum!(ApprovalStatus, "approval status", {
 
 impl ApprovalStatus {
     /// Status strings representing open tasks awaiting a human decision.
-    pub const OPEN_STATUS_STRS: &'static [&'static str] = &["PENDING", "ESCALATED"];
+    pub const OPEN_STATUS_STRS: &'static [&'static str] =
+        &[Self::Pending.as_str(), Self::Escalated.as_str()];
 
     /// Returns `true` when the task is still open and awaiting a human decision.
     pub const fn is_open(self) -> bool {

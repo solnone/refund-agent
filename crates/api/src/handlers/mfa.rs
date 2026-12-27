@@ -204,14 +204,18 @@ pub async fn mfa_status(
     responses(
         (status = 200, description = "Pending TOTP provisioning secret generated", body = MfaEnrollResponse),
         (status = 401, description = "Unauthorized"),
-        (status = 409, description = "MFA already enabled")
+        (status = 409, description = "MFA already enabled"),
+        (status = 429, description = "Too many MFA attempts"),
+        (status = 503, description = "MFA rate-limiter unavailable")
     )
 )]
 pub async fn mfa_enroll(
     State(state): State<AppState>,
     AuthenticatedOperator { claims, .. }: AuthenticatedOperator,
+    ClientIp(client_ip): ClientIp,
     TraceId(trace_id): TraceId,
 ) -> Result<Json<MfaEnrollResponse>, ApiError> {
+    enforce_mfa_rate_limit(&state, &client_ip, claims.sub, "enroll", &trace_id).await?;
     let secret = generate_totp_secret();
     let encrypted = state.mfa_cipher.encrypt(&secret).map_api_err(&trace_id)?;
     let user = state

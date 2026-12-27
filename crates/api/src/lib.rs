@@ -1,15 +1,15 @@
 //! Role 3 & 4 Ingress: Axum Business API, LINE Webhook, AuthN/RBAC, and HITL Approval API.
 
 pub mod bootstrap;
-pub mod error;
-pub mod handlers;
-pub mod idempotency_guard;
-pub mod middleware;
-pub mod openapi;
+pub(crate) mod error;
+pub(crate) mod handlers;
+pub(crate) mod idempotency_guard;
+pub(crate) mod middleware;
+pub(crate) mod openapi;
 pub mod rate_limiters;
-pub mod session_router;
+pub(crate) mod session_router;
 pub mod state;
-pub mod workflow_port;
+pub(crate) mod workflow_port;
 
 use axum::{
     Router,
@@ -139,7 +139,14 @@ async fn fallback_not_found(trace: crate::middleware::TraceId) -> Response {
         .into_response()
 }
 
-fn handle_panic_response(_err: Box<dyn std::any::Any + Send + 'static>) -> Response {
+#[allow(clippy::needless_pass_by_value)] // Signature required by `CatchPanicLayer::custom`.
+fn handle_panic_response(err: Box<dyn std::any::Any + Send + 'static>) -> Response {
+    let detail = err
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| err.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string panic payload");
+    tracing::error!(panic = detail, "HTTP handler panicked");
     ApiError::new(
         StatusCode::INTERNAL_SERVER_ERROR,
         "INTERNAL_ERROR",

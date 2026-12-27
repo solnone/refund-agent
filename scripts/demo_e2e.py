@@ -211,14 +211,17 @@ def poll_workflow_status(
     headers: dict[str, str],
 ) -> dict[str, Any] | None:
     status: dict[str, Any] | None = None
-    for _ in range(WORKFLOW_POLL_ATTEMPTS):
+    for attempt in range(WORKFLOW_POLL_ATTEMPTS):
         try:
             status = client.get(
                 f"/api/v1/workflows/{workflow_id}/status",
                 headers=headers,
             )
-        except (ApiError, OSError):
-            return None
+        except ApiError:
+            if attempt + 1 >= WORKFLOW_POLL_ATTEMPTS:
+                return None
+            time.sleep(WORKFLOW_POLL_INTERVAL_SECONDS)
+            continue
         if status and status.get("phase") != "ANALYZING":
             return status
         time.sleep(WORKFLOW_POLL_INTERVAL_SECONDS)
@@ -306,20 +309,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = parse_args(argv)
     client = ApiClient(config.base_url)
 
-    run_health_probes(client)
-    workflow_id = run_line_ingress_demo(client)
+    try:
+        run_health_probes(client)
+        workflow_id = run_line_ingress_demo(client)
 
-    reviewer_token = client.login(REVIEWER_CREDS)
-    auditor_token = client.login(AUDITOR_CREDS)
+        reviewer_token = client.login(REVIEWER_CREDS)
+        auditor_token = client.login(AUDITOR_CREDS)
 
-    run_eligibility_demo(client, reviewer_token)
-    run_workflow_and_approvals_demo(
-        client,
-        workflow_id,
-        reviewer_token,
-        config.approve_pending_task,
-    )
-    run_audit_verification_demo(client, auditor_token)
+        run_eligibility_demo(client, reviewer_token)
+        run_workflow_and_approvals_demo(
+            client,
+            workflow_id,
+            reviewer_token,
+            config.approve_pending_task,
+        )
+        run_audit_verification_demo(client, auditor_token)
+    except ApiError as exc:
+        print(_color(f"Error: {exc}", ANSI_RED), file=sys.stderr)
+        return 1
     print_helpful_consoles(client.base_url)
     return 0
 

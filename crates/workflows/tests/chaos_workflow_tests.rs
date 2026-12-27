@@ -388,7 +388,7 @@ async fn live_temporal_llm_outage_degrades_gracefully_and_recovers_on_retry() {
         harness.orders.clone(),
         harness.cases.clone(),
         harness.audit_logs.clone(),
-        harness.activities.policy.clone(),
+        harness.activities.policy,
     );
     // Exhaust all 4 retry attempts of the first message before recovering on the second message.
     harness.activities.agent = Arc::new(FlakyRefundAgent {

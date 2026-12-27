@@ -78,10 +78,6 @@ impl ApprovalTaskRepository for InMemoryApprovalTaskRepository {
             .cloned())
     }
 
-    async fn list_pending(&self) -> Result<Vec<ApprovalTask>, DomainError> {
-        self.list_pending_paginated(u64::MAX, 0).await
-    }
-
     async fn list_pending_paginated(
         &self,
         limit: u64,

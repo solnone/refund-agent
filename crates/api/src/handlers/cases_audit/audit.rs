@@ -94,6 +94,84 @@ pub struct AuditVerifyResponse {
     pub has_more: bool,
 }
 
+enum AuditQueryMode<'a> {
+    Actions {
+        actions: Vec<String>,
+        after_id: i64,
+        before_id: Option<i64>,
+        descending: bool,
+    },
+    Entity {
+        entity_type: &'a str,
+        entity_id: &'a str,
+        after_id: i64,
+    },
+    Global {
+        after_id: i64,
+    },
+}
+
+fn parse_audit_query_mode<'a>(
+    query: &'a AuditLogQuery,
+    trace_id: &str,
+) -> Result<AuditQueryMode<'a>, ApiError> {
+    let after_id = parse_non_negative_after_id(query.after_id, trace_id)?;
+    let before_id = parse_positive_before_id(query.before_id, trace_id)?;
+
+    if let Some(raw_actions) = query.actions.as_deref() {
+        if query.entity_type.is_some() || query.entity_id.is_some() {
+            return Err(ApiError::bad_request(
+                "entity_type and entity_id cannot be combined with actions filter",
+            )
+            .with_trace_id(trace_id));
+        }
+        let actions = parse_action_filter(raw_actions, trace_id)?;
+        let descending = parse_audit_sort_descending(query.order.as_deref(), true, trace_id)?;
+        return Ok(AuditQueryMode::Actions {
+            actions,
+            after_id,
+            before_id,
+            descending,
+        });
+    }
+
+    let descending = parse_audit_sort_descending(query.order.as_deref(), false, trace_id)?;
+    if descending {
+        return Err(ApiError::bad_request(
+            "order=desc is only supported when filtering by actions",
+        )
+        .with_trace_id(trace_id));
+    }
+    if before_id.is_some() {
+        return Err(
+            ApiError::bad_request("before_id is only supported when filtering by actions")
+                .with_trace_id(trace_id),
+        );
+    }
+    match (query.entity_type.as_deref(), query.entity_id.as_deref()) {
+        (Some(etype), Some(eid)) => {
+            let etype = etype.trim();
+            let eid = eid.trim();
+            if etype.is_empty() || eid.is_empty() {
+                return Err(ApiError::bad_request(
+                    "entity_type and entity_id must not be empty when filtering",
+                )
+                .with_trace_id(trace_id));
+            }
+            Ok(AuditQueryMode::Entity {
+                entity_type: etype,
+                entity_id: eid,
+                after_id,
+            })
+        }
+        (Some(_), None) | (None, Some(_)) => Err(ApiError::bad_request(
+            "entity_type and entity_id must both be provided when filtering",
+        )
+        .with_trace_id(trace_id)),
+        (None, None) => Ok(AuditQueryMode::Global { after_id }),
+    }
+}
+
 /// Lists audit log entries (filtered by `entity_type` + `entity_id` or ordered globally).
 #[utoipa::path(
     get,
@@ -102,6 +180,7 @@ pub struct AuditVerifyResponse {
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "Audit entries", body = [AuditLogDto]),
+        (status = 400, description = "Invalid filter or pagination parameters"),
         (status = 403, description = "Forbidden role")
     )
 )]
@@ -113,56 +192,36 @@ pub async fn list_audit_logs(
 ) -> Result<Json<Vec<AuditLogDto>>, ApiError> {
     require_role(&user, AUDIT_READ_ROLES, &trace_id)?;
 
-    let after_id = parse_non_negative_after_id(query.after_id, &trace_id)?;
-    let before_id = parse_positive_before_id(query.before_id, &trace_id)?;
+    let mode = parse_audit_query_mode(&query, &trace_id)?;
     let limit = query
         .limit
         .unwrap_or(DEFAULT_AUDIT_LIST_LIMIT)
         .clamp(1, MAX_AUDIT_LIST_LIMIT);
 
-    let entries = if let Some(raw_actions) = query.actions.as_deref() {
-        let actions = parse_action_filter(raw_actions, &trace_id)?;
-        let descending = parse_audit_sort_descending(query.order.as_deref(), true, &trace_id)?;
-        state
-            .audit_logs
-            .list_by_actions(&actions, after_id, before_id, descending, limit)
-            .await
-    } else {
-        let descending = parse_audit_sort_descending(query.order.as_deref(), false, &trace_id)?;
-        if descending {
-            return Err(ApiError::bad_request(
-                "order=desc is only supported when filtering by actions",
-            )
-            .with_trace_id(&trace_id));
+    let entries = match mode {
+        AuditQueryMode::Actions {
+            actions,
+            after_id,
+            before_id,
+            descending,
+        } => {
+            state
+                .audit_logs
+                .list_by_actions(&actions, after_id, before_id, descending, limit)
+                .await
         }
-        if before_id.is_some() {
-            return Err(ApiError::bad_request(
-                "before_id is only supported when filtering by actions",
-            )
-            .with_trace_id(&trace_id));
+        AuditQueryMode::Entity {
+            entity_type,
+            entity_id,
+            after_id,
+        } => {
+            state
+                .audit_logs
+                .list_by_entity_after_id(entity_type, entity_id, after_id, limit)
+                .await
         }
-        match (query.entity_type.as_deref(), query.entity_id.as_deref()) {
-            (Some(etype), Some(eid)) => {
-                let etype = etype.trim();
-                let eid = eid.trim();
-                if etype.is_empty() || eid.is_empty() {
-                    return Err(ApiError::bad_request(
-                        "entity_type and entity_id must not be empty when filtering",
-                    )
-                    .with_trace_id(&trace_id));
-                }
-                state
-                    .audit_logs
-                    .list_by_entity_after_id(etype, eid, after_id, limit)
-                    .await
-            }
-            (Some(_), None) | (None, Some(_)) => {
-                return Err(ApiError::bad_request(
-                    "entity_type and entity_id must both be provided when filtering",
-                )
-                .with_trace_id(&trace_id));
-            }
-            (None, None) => state.audit_logs.list_after_id(after_id, limit).await,
+        AuditQueryMode::Global { after_id } => {
+            state.audit_logs.list_after_id(after_id, limit).await
         }
     }
     .map_api_err(&trace_id)?;

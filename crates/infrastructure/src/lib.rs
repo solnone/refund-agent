@@ -12,7 +12,7 @@ pub mod config;
 pub mod db;
 pub(crate) mod entities;
 pub mod idempotency;
-pub mod image_sanitizer;
+pub(crate) mod image_sanitizer;
 pub mod in_memory;
 pub(crate) mod internal;
 pub mod leader_lock;
@@ -36,16 +36,14 @@ pub use attachment_ingestion::{
     AttachmentIngestionService, IngestImageCommand, format_image_evidence_summary,
 };
 pub use audit::{
-    AuditHashInput, AuditVerifyReport, GENESIS_HASH, PgAuditLogRepository, ShardVerifyState,
-    canonicalize_json, compute_entry_hash, redact_pii, verify_audit_chain, verify_audit_chain_from,
+    AuditHashInput, AuditVerifyReport, GENESIS_HASH, PgAuditLogRepository, canonicalize_json,
+    compute_entry_hash, redact_pii, verify_audit_chain, verify_audit_chain_from,
     verify_audit_chain_from_with_key, verify_audit_chain_with_key, verify_audit_log_stream,
     verify_audit_log_stream_with_key, verify_audit_log_window_with_key,
     verify_audit_shard_window_with_key,
 };
-pub use audit_checkpoint::{
-    AuditVerifyCheckpointStore, InMemoryAuditVerifyCheckpointStore, PgAuditVerifyCheckpointStore,
-};
-pub use audit_monitor::{AuditChainMonitor, AuditMonitorCycleOutcome};
+pub use audit_checkpoint::{AuditVerifyCheckpointStore, PgAuditVerifyCheckpointStore};
+pub use audit_monitor::AuditChainMonitor;
 pub use auth::{
     AuthClaims, JWT_AUDIENCE, JWT_ISSUER, JwtService, MAX_USER_EMAIL_LEN, MAX_USER_PASSWORD_LEN,
     PasswordService, compute_line_signature, validate_user_email, validate_user_password,
@@ -76,7 +74,7 @@ pub use leader_lock::{
 pub use line::{HttpLineNotifier, MockLineContentFetcher, MockLineNotifier, build_line_notifier};
 pub use metrics_exporter::{PROMETHEUS_CONTENT_TYPE, install_prometheus_recorder};
 pub use notification_outbox::{
-    DeliveryAttemptResult, NotificationOutboxService, line_retry_key_from_seed,
+    DeliveryAttemptResult, NotificationOutboxService, deliver_line_text, line_retry_key_from_seed,
     spawn_notification_outbox_relay,
 };
 pub use payment_gateway::{

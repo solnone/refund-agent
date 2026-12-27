@@ -65,18 +65,18 @@ async fn main() -> anyhow::Result<()> {
     let ready = Arc::new(AtomicBool::new(false));
     let (bg_shutdown_tx, bg_shutdown_rx) = watch::channel(false);
     let (probe_shutdown_tx, probe_shutdown_rx) = watch::channel(false);
-    let (relay_task, audit_monitor_task) =
-        spawn_background_tasks(&config, &db, &activities, &bg_shutdown_rx);
     let probe_task = spawn_probe_server(
         config.worker_metrics_bind_addr.as_deref(),
         Arc::clone(&ready),
-        db,
+        db.clone(),
         probe_client,
         metrics_handle,
         config.metrics_bearer_token.clone(),
         probe_shutdown_rx,
     )
     .await?;
+    let (relay_task, audit_monitor_task) =
+        spawn_background_tasks(&config, &db, &activities, &bg_shutdown_rx);
 
     let shutdown = worker.shutdown_handle();
     let ready_for_signal = Arc::clone(&ready);
@@ -94,7 +94,9 @@ async fn main() -> anyhow::Result<()> {
         shutdown();
     });
 
-    ready.store(true, Ordering::Release);
+    if !*bg_shutdown_rx.borrow() {
+        ready.store(true, Ordering::Release);
+    }
     info!(
         temporal_target = %config.temporal_target_url,
         namespace = %config.temporal_namespace,
@@ -255,14 +257,14 @@ async fn init_activities(
     let infra = CoreInfrastructure::from_config(config, &db)
         .await
         .context("failed to initialize core infrastructure")?;
-    let policy = config.refund_policy.clone();
+    let policy = config.refund_policy;
 
     let agent = build_refund_agent(
         config,
         Arc::clone(&infra.orders),
         Arc::clone(&infra.cases),
         Arc::clone(&infra.audit_logs),
-        policy.clone(),
+        policy,
     )
     .context("failed to initialize LLM RefundAgent")?;
 

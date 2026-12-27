@@ -37,10 +37,11 @@ fn map_gateway_query_error(err: GatewayError) -> ActivityError {
 
 pub(super) fn map_domain_error(err: DomainError) -> ActivityError {
     match err {
-        DomainError::Infrastructure(msg)
-        | DomainError::OptimisticLockConflict(msg)
-        | DomainError::IdempotencyInProgress { key: msg, .. } => {
+        DomainError::Infrastructure(msg) | DomainError::OptimisticLockConflict(msg) => {
             ActivityError::from(anyhow::anyhow!("transient infrastructure error: {msg}"))
+        }
+        err @ DomainError::IdempotencyInProgress { .. } => {
+            ActivityError::from(anyhow::anyhow!("transient infrastructure error: {err}"))
         }
         other => non_retryable(other.to_string()),
     }

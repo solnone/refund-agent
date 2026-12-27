@@ -1,7 +1,5 @@
 //! Audit log hashing, canonical JSON serialization, shard routing, and PII redaction.
 
-use std::{collections::BTreeMap, fmt::Write as _};
-
 use chrono::{DateTime, Utc};
 use domain::{ActorType, DomainError, NewAuditLog};
 use hmac::{Hmac, Mac};
@@ -128,43 +126,46 @@ pub fn redact_pii(value: &Value) -> Value {
 /// Guarantees identical output across `PostgreSQL` `JSONB` round-trips and regardless
 /// of map insertion order.
 pub fn canonicalize_json(value: &Value) -> Result<String, DomainError> {
-    let mut out = String::new();
+    let mut out = Vec::new();
     write_canonical_json(value, &mut out)?;
-    Ok(out)
+    String::from_utf8(out).map_err(|err| {
+        DomainError::Infrastructure(format!("canonical json produced invalid utf-8: {err}"))
+    })
 }
 
-fn write_canonical_json(value: &Value, out: &mut String) -> Result<(), DomainError> {
+fn write_canonical_json(value: &Value, out: &mut Vec<u8>) -> Result<(), DomainError> {
     match value {
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
-            let encoded = serde_json::to_string(value).map_err(|err| {
+            serde_json::to_writer(&mut *out, value).map_err(|err| {
                 DomainError::Infrastructure(format!("failed to serialize json primitive: {err}"))
             })?;
-            out.push_str(&encoded);
         }
         Value::Array(items) => {
-            out.push('[');
+            out.push(b'[');
             for (idx, item) in items.iter().enumerate() {
                 if idx > 0 {
-                    out.push(',');
+                    out.push(b',');
                 }
                 write_canonical_json(item, out)?;
             }
-            out.push(']');
+            out.push(b']');
         }
         Value::Object(map) => {
-            let sorted: BTreeMap<&str, &Value> = map.iter().map(|(k, v)| (k.as_str(), v)).collect();
-            out.push('{');
-            for (idx, (k, v)) in sorted.into_iter().enumerate() {
+            let mut entries: Vec<(&str, &Value)> =
+                map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            entries.sort_unstable_by_key(|(k, _)| *k);
+            out.push(b'{');
+            for (idx, (k, v)) in entries.into_iter().enumerate() {
                 if idx > 0 {
-                    out.push(',');
+                    out.push(b',');
                 }
-                let encoded_key = serde_json::to_string(k).map_err(|err| {
+                serde_json::to_writer(&mut *out, k).map_err(|err| {
                     DomainError::Infrastructure(format!("failed to serialize json key: {err}"))
                 })?;
-                let _ = write!(out, "{encoded_key}:");
+                out.push(b':');
                 write_canonical_json(v, out)?;
             }
-            out.push('}');
+            out.push(b'}');
         }
     }
     Ok(())

@@ -28,6 +28,8 @@ def color(text: str, code: str) -> str:
 def configure_stdout() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
 
 
 def http_json_request(
@@ -68,5 +70,7 @@ def http_json_request(
         ) from exc
     except urllib.error.URLError as exc:
         raise error_cls(f"{method} {url} request failed: {exc.reason}") from exc
+    except (TimeoutError, OSError, UnicodeDecodeError) as exc:
+        raise error_cls(f"{method} {url} request failed: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise error_cls(f"{method} {url} returned invalid JSON: {exc}") from exc

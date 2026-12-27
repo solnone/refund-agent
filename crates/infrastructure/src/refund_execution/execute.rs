@@ -32,14 +32,14 @@ impl RefundExecutionService {
 
     async fn execute_refund_inner(
         &self,
-        cmd: ExecuteRefundCommand,
+        mut cmd: ExecuteRefundCommand,
     ) -> Result<ExecuteRefundOutcome, RefundExecutionError> {
         let case = load_case(&self.cases, cmd.case_id).await?;
         let order = load_order_by_no(&self.orders, &cmd.order_no).await?;
 
         let provider_key = cmd
             .provider_idempotency_key
-            .clone()
+            .take()
             .unwrap_or_else(|| canonical_provider_idempotency_key(cmd.case_id));
 
         let pending_tx = self

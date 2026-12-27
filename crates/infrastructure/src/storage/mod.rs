@@ -143,32 +143,35 @@ impl AttachmentStorage for InMemoryAttachmentStorage {
         bytes: Vec<u8>,
     ) -> Result<(), DomainError> {
         validate_storage_key(storage_key)?;
-        let mut guard = self.objects.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("attachment storage lock poisoned: {err}"))
-        })?;
+        let mut guard = self
+            .objects
+            .lock()
+            .map_err(|err| crate::internal::lock_err("attachment storage", err))?;
         guard.insert(storage_key.to_owned(), bytes);
         Ok(())
     }
 
     async fn get(&self, storage_key: &str) -> Result<Option<Vec<u8>>, DomainError> {
         validate_storage_key(storage_key)?;
-        let guard = self.objects.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("attachment storage lock poisoned: {err}"))
-        })?;
+        let guard = self
+            .objects
+            .lock()
+            .map_err(|err| crate::internal::lock_err("attachment storage", err))?;
         Ok(guard.get(storage_key).cloned())
     }
 
     async fn delete(&self, storage_key: &str) -> Result<bool, DomainError> {
         validate_storage_key(storage_key)?;
-        let mut guard = self.objects.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("attachment storage lock poisoned: {err}"))
-        })?;
+        let mut guard = self
+            .objects
+            .lock()
+            .map_err(|err| crate::internal::lock_err("attachment storage", err))?;
         Ok(guard.remove(storage_key).is_some())
     }
 }
 
 /// Constructs the configured [`AttachmentStorage`] adapter (`local` or `s3`).
-pub fn build_attachment_storage(
+pub(crate) fn build_attachment_storage(
     config: &AppConfig,
 ) -> Result<Arc<dyn AttachmentStorage>, ConfigError> {
     match config.attachment_storage_provider {
@@ -183,29 +186,7 @@ pub fn build_attachment_storage(
             )))
         }
         AttachmentStorageKind::S3 => {
-            let endpoint_url = config
-                .attachment_s3_endpoint
-                .clone()
-                .ok_or(ConfigError::MissingEnv("ATTACHMENT_S3_ENDPOINT"))?;
-            let bucket = config
-                .attachment_s3_bucket
-                .clone()
-                .ok_or(ConfigError::MissingEnv("ATTACHMENT_S3_BUCKET"))?;
-            let access_key_id = config
-                .attachment_s3_access_key_id
-                .clone()
-                .ok_or(ConfigError::MissingEnv("ATTACHMENT_S3_ACCESS_KEY_ID"))?;
-            let secret_access_key = config
-                .attachment_s3_secret_access_key
-                .clone()
-                .ok_or(ConfigError::MissingEnv("ATTACHMENT_S3_SECRET_ACCESS_KEY"))?;
-            let storage = S3CompatibleAttachmentStorage::new(S3StorageConfig {
-                endpoint_url,
-                bucket,
-                region: config.attachment_s3_region.clone(),
-                access_key_id,
-                secret_access_key,
-            })?;
+            let storage = S3CompatibleAttachmentStorage::new(config.s3_storage_config()?)?;
             Ok(Arc::new(storage))
         }
     }

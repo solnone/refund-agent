@@ -1,8 +1,7 @@
 import { authHeaders, fetchJson, out, withButtonBusy } from "./api.js";
-import { closeModalDialog, initModalDialog } from "./dialog.js";
-import { getJwtToken } from "./state.js";
+import { createModalController } from "./dialog.js";
+import { getJwtToken, isCurrentSeq, nextSeq } from "./state.js";
 
-let mfaDialogInitialized = false;
 let onMfaSessionReset = null;
 
 export function setOnMfaSessionReset(callback) {
@@ -38,8 +37,21 @@ function setError(message) {
 }
 
 function resetMfaForms() {
-  const { secretBox, secretValue, uriValue, verifyCodeInput, disablePasswordInput, disableCodeInput } =
-    getMfaElements();
+  nextSeq("mfa");
+  const {
+    statusText,
+    enrollSection,
+    disableSection,
+    secretBox,
+    secretValue,
+    uriValue,
+    verifyCodeInput,
+    disablePasswordInput,
+    disableCodeInput,
+  } = getMfaElements();
+  if (statusText) statusText.textContent = "載入中...";
+  enrollSection?.classList.add("hidden");
+  disableSection?.classList.add("hidden");
   if (secretBox) secretBox.classList.add("hidden");
   if (secretValue) secretValue.textContent = "";
   if (uriValue) uriValue.textContent = "";
@@ -69,9 +81,12 @@ function applyMfaStatusView(status) {
 
 async function refreshMfaStatus() {
   if (!getJwtToken()) return null;
+  const seq = nextSeq("mfa");
   const { ok, data } = await fetchJson("/api/v1/auth/mfa/status", {
     headers: authHeaders(),
   });
+  const { dialog } = getMfaElements();
+  if (!isCurrentSeq("mfa", seq) || !dialog?.open) return null;
   if (!ok || !data) {
     setError("無法取得 MFA 狀態");
     return null;
@@ -82,16 +97,18 @@ async function refreshMfaStatus() {
 
 async function startEnroll() {
   setError("");
+  const seq = nextSeq("mfa");
   const { ok, data } = await fetchJson("/api/v1/auth/mfa/enroll", {
     method: "POST",
     headers: authHeaders(),
   });
+  const { dialog, secretBox, secretValue, uriValue, verifyCodeInput } = getMfaElements();
+  if (!isCurrentSeq("mfa", seq) || !dialog?.open) return;
   if (!ok || !data) {
     setError("產生 TOTP 金鑰失敗");
     out(data);
     return;
   }
-  const { secretBox, secretValue, uriValue, verifyCodeInput } = getMfaElements();
   if (secretValue) secretValue.textContent = data.secret_base32;
   if (uriValue) uriValue.textContent = data.otpauth_uri;
   secretBox?.classList.remove("hidden");
@@ -156,53 +173,46 @@ async function disableMfa() {
   }
 }
 
-export function initMfaDialog() {
-  if (mfaDialogInitialized) return;
-  const {
-    dialog,
-    startEnrollBtn,
-    copySecretBtn,
-    secretValue,
-    verifyForm,
-    verifyBtn,
-    disableForm,
-    disableBtn,
-    closeBtn,
-  } = getMfaElements();
-  if (!dialog) return;
-  mfaDialogInitialized = true;
+const mfaModal = createModalController({
+  dialogId: "mfaDialog",
+  cancelBtnId: "closeMfaDialogBtn",
+  onReset: resetMfaForms,
+  onSetup: () => {
+    const { startEnrollBtn, copySecretBtn, secretValue, verifyForm, verifyBtn, disableForm, disableBtn } =
+      getMfaElements();
+    startEnrollBtn?.addEventListener("click", () => withButtonBusy(startEnrollBtn, startEnroll));
+    copySecretBtn?.addEventListener("click", async () => {
+      const val = secretValue ? secretValue.textContent.trim() : "";
+      if (!val || !navigator.clipboard) return;
+      try {
+        await navigator.clipboard.writeText(val);
+        out("已複製 TOTP Secret");
+      } catch {
+        setError("無法自動複製，請手動選取金鑰");
+      }
+    });
+    verifyForm?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      withButtonBusy(verifyBtn, verifyEnrollment);
+    });
+    disableForm?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      withButtonBusy(disableBtn, disableMfa);
+    });
+  },
+});
 
-  initModalDialog(dialog, { cancelBtn: closeBtn, onClose: resetMfaForms });
-  startEnrollBtn?.addEventListener("click", () => withButtonBusy(startEnrollBtn, startEnroll));
-  copySecretBtn?.addEventListener("click", async () => {
-    const val = secretValue ? secretValue.textContent.trim() : "";
-    if (!val || !navigator.clipboard) return;
-    try {
-      await navigator.clipboard.writeText(val);
-      out("已複製 TOTP Secret");
-    } catch {
-      setError("無法自動複製，請手動選取金鑰");
-    }
-  });
-  verifyForm?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    withButtonBusy(verifyBtn, verifyEnrollment);
-  });
-  disableForm?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    withButtonBusy(disableBtn, disableMfa);
-  });
+export function initMfaDialog() {
+  mfaModal.init();
 }
 
 export async function openMfaDialog() {
-  initMfaDialog();
-  const { dialog } = getMfaElements();
-  if (!dialog || !getJwtToken()) return;
+  if (!getJwtToken()) return;
   resetMfaForms();
-  dialog.showModal();
+  if (!mfaModal.open()) return;
   await refreshMfaStatus();
 }
 
 export function closeMfaDialog() {
-  closeModalDialog(getMfaElements().dialog, resetMfaForms);
+  mfaModal.close();
 }

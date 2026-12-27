@@ -60,7 +60,7 @@ pub enum RefundIntentDecision {
 
 impl RefundIntentDecision {
     /// Returns the canonical variant name used in audit summaries and evaluation reports.
-    pub const fn kind_str(&self) -> &'static str {
+    pub(crate) const fn kind_str(&self) -> &'static str {
         match self {
             Self::NeedClarification { .. } => "NeedClarification",
             Self::ReadyForEvaluation { .. } => "ReadyForEvaluation",
@@ -70,7 +70,7 @@ impl RefundIntentDecision {
 
     /// Parses either an enveloped `{"decision": ...}` payload or a bare `RefundIntentDecision`
     /// JSON value without cloning the input value.
-    pub fn from_json_value(val: &serde_json::Value) -> Result<Self, serde_json::Error> {
+    pub(crate) fn from_json_value(val: &serde_json::Value) -> Result<Self, serde_json::Error> {
         if let Ok(env) = RefundIntentEnvelope::deserialize(val) {
             return Ok(env.decision);
         }
@@ -79,7 +79,7 @@ impl RefundIntentDecision {
 
     /// Parses either an enveloped `{"decision": ...}` payload or a bare `RefundIntentDecision`
     /// JSON string.
-    pub fn from_json_str(raw: &str) -> Result<Self, serde_json::Error> {
+    pub(crate) fn from_json_str(raw: &str) -> Result<Self, serde_json::Error> {
         if let Ok(env) = serde_json::from_str::<RefundIntentEnvelope>(raw) {
             return Ok(env.decision);
         }

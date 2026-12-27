@@ -45,7 +45,7 @@ impl PgRefundSettlementRepository {
     }
 
     /// Creates a new `PgRefundSettlementRepository` matching `audit_shard_count` (`1..=64`).
-    pub fn with_audit_shards(db: DatabaseConnection, audit_shard_count: u16) -> Self {
+    pub(crate) fn with_audit_shards(db: DatabaseConnection, audit_shard_count: u16) -> Self {
         Self {
             db,
             audit_shard_count: audit_shard_count.clamp(1, MAX_AUDIT_CHAIN_SHARDS),
@@ -55,7 +55,7 @@ impl PgRefundSettlementRepository {
 
     /// Configures an optional HMAC-SHA256 key for audit entries appended inside settlement transactions.
     #[must_use]
-    pub fn with_audit_hmac_key(mut self, audit_hmac_key: Option<SecretString>) -> Self {
+    pub(crate) fn with_audit_hmac_key(mut self, audit_hmac_key: Option<SecretString>) -> Self {
         self.audit_hmac_key = audit_hmac_key;
         self
     }
@@ -120,7 +120,7 @@ impl RefundSettlementRepository for PgRefundSettlementRepository {
                     let validated = case
                         .status
                         .transition_to(RefundCaseStatus::RefundExecuting)?;
-                    persist_case_status_in_tx(&db_tx, case, validated).await?;
+                    persist_case_update_in_tx(&db_tx, case, validated, None).await?;
                 }
             }
             tx
@@ -131,7 +131,18 @@ impl RefundSettlementRepository for PgRefundSettlementRepository {
                 cmd.amount,
                 reserved_refund_minor(&db_tx, order.id, None).await?,
             )?;
-            persist_case_reservation_in_tx(&db_tx, case, order.id).await?;
+            let needs_status = case.status != RefundCaseStatus::RefundExecuting;
+            let needs_order = case.order_id.is_none();
+            if needs_status || needs_order {
+                let validated = if needs_status {
+                    case.status
+                        .transition_to(RefundCaseStatus::RefundExecuting)?
+                } else {
+                    case.status
+                };
+                persist_case_update_in_tx(&db_tx, case, validated, needs_order.then_some(order.id))
+                    .await?;
+            }
             refund_tx_repo::insert_pending(
                 &db_tx,
                 cmd.case_id,
@@ -189,11 +200,13 @@ impl RefundSettlementRepository for PgRefundSettlementRepository {
             .resolve_gateway_settlement(cmd.allow_failed_manual_review_resolution)?;
 
         let updated_order = apply_order_refund_in_tx(&db_tx, &domain_case, &domain_tx).await?;
-        let updated_tx = mark_tx_succeeded_in_tx(
+        let updated_tx = persist_tx_status_in_tx(
             &db_tx,
             &domain_tx,
             next_tx_status,
-            cmd.provider_tx_id,
+            false,
+            Some(cmd.provider_tx_id),
+            None,
             cmd.reconciled_at,
         )
         .await?;
@@ -232,7 +245,16 @@ impl RefundSettlementRepository for PgRefundSettlementRepository {
             domain_case.status.transition_to(cmd.next_case_status)?;
         }
 
-        let updated_tx = update_tx_in_tx(&db_tx, &domain_tx, next_tx_status, &cmd).await?;
+        let updated_tx = persist_tx_status_in_tx(
+            &db_tx,
+            &domain_tx,
+            next_tx_status,
+            cmd.increment_attempt,
+            None,
+            cmd.failure_reason,
+            cmd.reconciled_at,
+        )
+        .await?;
         let updated_case =
             persist_case_status_if_changed_in_tx(&db_tx, domain_case, cmd.next_case_status).await?;
 
@@ -293,7 +315,7 @@ impl RefundSettlementRepository for PgRefundSettlementRepository {
             }
         };
 
-        let final_case = persist_case_status_in_tx(&db_tx, domain_case, next_status).await?;
+        let final_case = persist_case_update_in_tx(&db_tx, domain_case, next_status, None).await?;
 
         let outbox_notification = self
             .finalize_tx_side_effects(&db_tx, cmd.outbox_notification, cmd.audit_entry)
@@ -381,19 +403,22 @@ async fn reserved_refund_minor(
     })
 }
 
-async fn update_tx_in_tx(
+async fn persist_tx_status_in_tx(
     db_tx: &DatabaseTransaction,
     current: &domain::RefundTransaction,
     next_status: RefundTxStatus,
-    cmd: &TransitionRefundTxCommand,
+    increment_attempt: bool,
+    provider_tx_id: Option<String>,
+    failure_reason: Option<String>,
+    reconciled_at: Option<DateTime<Utc>>,
 ) -> Result<domain::RefundTransaction, DomainError> {
     let active = refund_tx_repo::build_tx_status_active_model(
         current,
         next_status,
-        cmd.increment_attempt,
-        None,
-        cmd.failure_reason.clone(),
-        cmd.reconciled_at,
+        increment_attempt,
+        provider_tx_id,
+        failure_reason,
+        reconciled_at,
     );
     let updated = active
         .update(db_tx)
@@ -448,44 +473,24 @@ async fn persist_order_refund_in_tx(
     order_repo::model_to_domain(updated)
 }
 
-async fn mark_tx_succeeded_in_tx(
-    db_tx: &DatabaseTransaction,
-    existing: &domain::RefundTransaction,
-    status: RefundTxStatus,
-    provider_tx_id: String,
-    reconciled_at: Option<DateTime<Utc>>,
-) -> Result<domain::RefundTransaction, DomainError> {
-    let active = refund_tx_repo::build_tx_status_active_model(
-        existing,
-        status,
-        false,
-        Some(provider_tx_id),
-        None,
-        reconciled_at,
-    );
-    let updated = active
-        .update(db_tx)
-        .await
-        .map_err(|err| DomainError::Infrastructure(format!("refund tx update failed: {err}")))?;
-    refund_tx_repo::model_to_domain(updated)
-}
-
-async fn persist_case_reservation_in_tx(
+async fn persist_case_status_if_changed_in_tx(
     db_tx: &DatabaseTransaction,
     case: RefundCase,
-    order_id: Uuid,
+    next_status: RefundCaseStatus,
 ) -> Result<RefundCase, DomainError> {
-    let needs_status = case.status != RefundCaseStatus::RefundExecuting;
-    let needs_order = case.order_id.is_none();
-    if !needs_status && !needs_order {
-        return Ok(case);
-    }
-    let validated_status = if needs_status {
-        case.status
-            .transition_to(RefundCaseStatus::RefundExecuting)?
+    if case.status == next_status {
+        Ok(case)
     } else {
-        case.status
-    };
+        persist_case_update_in_tx(db_tx, case, next_status, None).await
+    }
+}
+
+async fn persist_case_update_in_tx(
+    db_tx: &DatabaseTransaction,
+    case: RefundCase,
+    validated_status: RefundCaseStatus,
+    order_id_update: Option<Uuid>,
+) -> Result<RefundCase, DomainError> {
     let next_version = case
         .version
         .checked_add(1)
@@ -497,43 +502,9 @@ async fn persist_case_reservation_in_tx(
         updated_at: Set(Utc::now().fixed_offset()),
         ..Default::default()
     };
-    if needs_order {
+    if let Some(order_id) = order_id_update {
         active.order_id = Set(Some(order_id));
     }
-    let updated = active.update(db_tx).await.map_err(|err| {
-        DomainError::Infrastructure(format!("refund case reservation update failed: {err}"))
-    })?;
-    refund_case_repo::model_to_domain(updated)
-}
-
-async fn persist_case_status_if_changed_in_tx(
-    db_tx: &DatabaseTransaction,
-    case: RefundCase,
-    next_status: RefundCaseStatus,
-) -> Result<RefundCase, DomainError> {
-    if case.status == next_status {
-        Ok(case)
-    } else {
-        persist_case_status_in_tx(db_tx, case, next_status).await
-    }
-}
-
-async fn persist_case_status_in_tx(
-    db_tx: &DatabaseTransaction,
-    case: RefundCase,
-    validated_status: RefundCaseStatus,
-) -> Result<RefundCase, DomainError> {
-    let next_version = case
-        .version
-        .checked_add(1)
-        .ok_or_else(|| DomainError::Conflict("refund case version overflow".to_owned()))?;
-    let active = refund_cases::ActiveModel {
-        id: Set(case.id),
-        status: Set(validated_status.as_str().to_owned()),
-        version: Set(next_version),
-        updated_at: Set(Utc::now().fixed_offset()),
-        ..Default::default()
-    };
     let updated = active
         .update(db_tx)
         .await

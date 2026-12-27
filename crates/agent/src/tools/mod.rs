@@ -6,7 +6,7 @@ mod submit_decision;
 
 use std::sync::{Arc, Mutex};
 
-use domain::DomainError;
+use domain::{DomainError, Order, OrderRepository};
 use rig_core::{completion::ToolAnnotations, tool::ToolExecutionError};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -24,19 +24,46 @@ pub fn new_tool_trace_recorder() -> ToolTraceRecorder {
     Arc::new(Mutex::new(Vec::new()))
 }
 
+pub(crate) fn lock_trace(
+    trace: &ToolTraceRecorder,
+) -> std::sync::MutexGuard<'_, Vec<ToolCallAuditRecord>> {
+    trace
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub(crate) async fn find_customer_order_case_tolerant(
+    orders: &dyn OrderRepository,
+    order_no: &str,
+    customer_line_id: &str,
+) -> Result<Option<Order>, DomainError> {
+    if let Some(found) = orders
+        .find_by_order_no_for_customer(order_no, customer_line_id)
+        .await?
+    {
+        return Ok(Some(found));
+    }
+    let upper = order_no.to_ascii_uppercase();
+    if upper == order_no {
+        return Ok(None);
+    }
+    orders
+        .find_by_order_no_for_customer(&upper, customer_line_id)
+        .await
+}
+
 pub(super) fn record_tool_call(
     trace: &ToolTraceRecorder,
     tool_name: &str,
     args_summary: serde_json::Value,
     succeeded: bool,
 ) {
-    if let Ok(mut guard) = trace.lock() {
-        guard.push(ToolCallAuditRecord {
-            tool_name: tool_name.to_owned(),
-            args_summary,
-            succeeded,
-        });
-    }
+    let mut guard = lock_trace(trace);
+    guard.push(ToolCallAuditRecord {
+        tool_name: tool_name.to_owned(),
+        args_summary,
+        succeeded,
+    });
 }
 
 pub(super) fn read_only_tool_annotations(title: &str) -> ToolAnnotations {

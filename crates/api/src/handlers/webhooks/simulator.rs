@@ -35,7 +35,6 @@ fn map_ingested_to_outcome(
             workflow_id,
             attachment_id,
         } => Ok((workflow_id, attachment_id, false)),
-        IngestedEvent::Followed => Ok((default_workflow_id(customer_line_id), None, false)),
         IngestedEvent::Deduplicated {
             workflow_id,
             attachment_id,
@@ -57,7 +56,10 @@ fn map_ingested_to_outcome(
     request_body = LineSimulatorRequest,
     responses(
         (status = 200, description = "Simulated message dispatched", body = LineSimulatorResponse),
-        (status = 400, description = "Invalid input")
+        (status = 400, description = "Invalid input"),
+        (status = 409, description = "Idempotency payload mismatch"),
+        (status = 429, description = "Rate limited"),
+        (status = 503, description = "Rate-limiter unavailable")
     )
 )]
 pub async fn line_simulator_send(
@@ -98,7 +100,10 @@ pub async fn line_simulator_send(
     request_body = LineSimulatorImageRequest,
     responses(
         (status = 200, description = "Simulated image evidence ingested", body = LineSimulatorImageResponse),
-        (status = 400, description = "Invalid input or image payload")
+        (status = 400, description = "Invalid input or image payload"),
+        (status = 409, description = "Idempotency payload mismatch"),
+        (status = 429, description = "Rate limited"),
+        (status = 503, description = "Rate-limiter unavailable")
     )
 )]
 pub async fn line_simulator_send_image(

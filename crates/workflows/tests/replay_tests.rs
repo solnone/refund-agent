@@ -3,8 +3,6 @@
 //! Guards against accidental non-deterministic edits to `RefundWorkflow` in CI by replaying
 //! committed Golden Workflow History JSON fixtures without requiring a live Temporal server.
 
-#![allow(clippy::unwrap_used)]
-
 use temporalio_client::WorkflowHistory;
 use temporalio_sdk::workflow_replayer::{
     WorkflowReplayError, WorkflowReplayFailure, WorkflowReplayer, WorkflowReplayerOptions,
@@ -30,17 +28,16 @@ const GOLDEN_FIXTURES: &[(&str, &[u8])] = &[
     ),
 ];
 
-fn build_replayer() -> WorkflowReplayer {
+fn build_replayer() -> anyhow::Result<WorkflowReplayer> {
     let options = WorkflowReplayerOptions::new()
-        .register_workflow::<RefundWorkflow>()
-        .unwrap()
+        .register_workflow::<RefundWorkflow>()?
         .build();
-    WorkflowReplayer::new(options).unwrap()
+    Ok(WorkflowReplayer::new(options)?)
 }
 
 #[tokio::test]
 async fn offline_replay_golden_workflow_histories_are_deterministic() {
-    let replayer = build_replayer();
+    let replayer = build_replayer().unwrap();
     for (name, raw_json) in GOLDEN_FIXTURES {
         let decoded = WorkflowHistory::from_json(raw_json)
             .unwrap_or_else(|err| panic!("failed decoding golden fixture {name}: {err}"));
@@ -54,7 +51,7 @@ async fn offline_replay_golden_workflow_histories_are_deterministic() {
 #[tokio::test]
 async fn offline_replay_detects_non_deterministic_activity_mismatch() {
     let base_json = std::str::from_utf8(GOLDEN_FIXTURES[0].1).unwrap();
-    let replayer = build_replayer();
+    let replayer = build_replayer().unwrap();
 
     for (label, mutated) in [
         (

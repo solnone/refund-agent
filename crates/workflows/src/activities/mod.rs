@@ -7,7 +7,7 @@ mod intake;
 mod lifecycle;
 mod payment;
 
-use std::{future::Future, sync::Arc};
+use std::sync::Arc;
 
 use agent::RefundAgent;
 use domain::{
@@ -34,13 +34,9 @@ use errors::{map_domain_error, non_retryable};
 
 pub(super) const WORKFLOW_ACTOR_ID: &str = "temporal-refund-worker";
 
-fn instrument_traced<F: Future>(
-    span: Span,
-    traceparent: Option<&str>,
-    fut: F,
-) -> tracing::instrument::Instrumented<F> {
+fn traced_span(span: Span, traceparent: Option<&str>) -> Span {
     infrastructure::attach_parent_traceparent(&span, traceparent);
-    fut.instrument(span)
+    span
 }
 
 /// Dependency container implementing `Temporal` activities for refund orchestration.
@@ -109,14 +105,18 @@ impl RefundActivities {
         _ctx: ActivityContext,
         input: IngestLineImageInput,
     ) -> Result<IngestLineImageOutput, ActivityError> {
-        let span = info_span!(
-            "activity.ingest_line_image_attachment",
-            workflow_id = %input.workflow_id,
-            trace_id = %input.trace_id,
-            case_id = ?input.case_id,
+        let span = traced_span(
+            info_span!(
+                "activity.ingest_line_image_attachment",
+                workflow_id = %input.workflow_id,
+                trace_id = %input.trace_id,
+                case_id = ?input.case_id,
+            ),
+            input.traceparent.as_deref(),
         );
-        let tp = input.traceparent.as_deref();
-        instrument_traced(span, tp, intake::run_ingest_line_image(&self, &input)).await
+        intake::run_ingest_line_image(&self, &input)
+            .instrument(span)
+            .await
     }
 
     /// Invokes Role 1 (`RefundAgent`) to interpret customer intent with read-only tools.
@@ -126,12 +126,14 @@ impl RefundActivities {
         ctx: ActivityContext,
         input: AnalyzeMessageInput,
     ) -> Result<AnalyzeMessageOutput, ActivityError> {
-        let span = info_span!(
-            "activity.analyze_customer_message",
-            workflow_id = ?input.analysis_input.workflow_id,
-            trace_id = %input.analysis_input.trace_id,
+        let span = traced_span(
+            info_span!(
+                "activity.analyze_customer_message",
+                workflow_id = ?input.analysis_input.workflow_id,
+                trace_id = %input.analysis_input.trace_id,
+            ),
+            input.traceparent.as_deref(),
         );
-        infrastructure::attach_parent_traceparent(&span, input.traceparent.as_deref());
         intake::run_analyze_customer_message(&self, &ctx, input)
             .instrument(span)
             .await
@@ -144,18 +146,18 @@ impl RefundActivities {
         _ctx: ActivityContext,
         input: EvaluateCaseInput,
     ) -> Result<EvaluateCaseOutput, ActivityError> {
-        let span = info_span!(
-            "activity.evaluate_eligibility_and_prepare_case",
-            workflow_id = %input.workflow_id,
-            trace_id = %input.trace_id,
-            order_no = %input.order_no,
-        );
-        instrument_traced(
-            span,
+        let span = traced_span(
+            info_span!(
+                "activity.evaluate_eligibility_and_prepare_case",
+                workflow_id = %input.workflow_id,
+                trace_id = %input.trace_id,
+                order_no = %input.order_no,
+            ),
             input.traceparent.as_deref(),
-            evaluation::run_evaluate_and_prepare(&self, &input),
-        )
-        .await
+        );
+        evaluation::run_evaluate_and_prepare(&self, &input)
+            .instrument(span)
+            .await
     }
 
     /// Escalates a pending human approval task and case when the SLA deadline elapses.
@@ -165,18 +167,18 @@ impl RefundActivities {
         _ctx: ActivityContext,
         input: EscalateApprovalInput,
     ) -> Result<(), ActivityError> {
-        let span = info_span!(
-            "activity.escalate_approval_task",
-            workflow_id = %input.workflow_id,
-            trace_id = %input.trace_id,
-            case_id = %input.case_id,
-        );
-        instrument_traced(
-            span,
+        let span = traced_span(
+            info_span!(
+                "activity.escalate_approval_task",
+                workflow_id = %input.workflow_id,
+                trace_id = %input.trace_id,
+                case_id = %input.case_id,
+            ),
             input.traceparent.as_deref(),
-            approval::run_escalate_approval(&self, &input),
-        )
-        .await
+        );
+        approval::run_escalate_approval(&self, &input)
+            .instrument(span)
+            .await
     }
 
     /// Persists a validated human decision on the task/case idempotently.
@@ -186,19 +188,19 @@ impl RefundActivities {
         _ctx: ActivityContext,
         input: ApplyHumanDecisionInput,
     ) -> Result<(), ActivityError> {
-        let span = info_span!(
-            "activity.apply_human_decision",
-            workflow_id = %input.workflow_id,
-            trace_id = %input.trace_id,
-            case_id = %input.case_id,
-            decision = input.decision.as_str(),
-        );
-        instrument_traced(
-            span,
+        let span = traced_span(
+            info_span!(
+                "activity.apply_human_decision",
+                workflow_id = %input.workflow_id,
+                trace_id = %input.trace_id,
+                case_id = %input.case_id,
+                decision = input.decision.as_str(),
+            ),
             input.traceparent.as_deref(),
-            approval::run_apply_human_decision(&self, &input),
-        )
-        .await
+        );
+        approval::run_apply_human_decision(&self, &input)
+            .instrument(span)
+            .await
     }
 
     /// Executes a two-phase payment refund; returns `TimeoutUnknown` instead of throwing so workflow reconciles first.
@@ -208,19 +210,19 @@ impl RefundActivities {
         _ctx: ActivityContext,
         input: ExecuteRefundActivityInput,
     ) -> Result<ExecuteRefundActivityOutput, ActivityError> {
-        let span = info_span!(
-            "activity.execute_refund_payment",
-            workflow_id = %input.workflow_id,
-            trace_id = %input.trace_id,
-            case_id = %input.case_id,
-            order_no = %input.order_no,
-        );
-        instrument_traced(
-            span,
+        let span = traced_span(
+            info_span!(
+                "activity.execute_refund_payment",
+                workflow_id = %input.workflow_id,
+                trace_id = %input.trace_id,
+                case_id = %input.case_id,
+                order_no = %input.order_no,
+            ),
             input.traceparent.as_deref(),
-            payment::run_execute_refund_payment(&self, &input),
-        )
-        .await
+        );
+        payment::run_execute_refund_payment(&self, input)
+            .instrument(span)
+            .await
     }
 
     /// Queries the payment gateway by `provider_idempotency_key` after an uncertain timeout.
@@ -230,19 +232,19 @@ impl RefundActivities {
         _ctx: ActivityContext,
         input: ReconcileRefundActivityInput,
     ) -> Result<ReconcileRefundActivityOutput, ActivityError> {
-        let span = info_span!(
-            "activity.reconcile_refund_payment",
-            workflow_id = %input.workflow_id,
-            trace_id = %input.trace_id,
-            case_id = %input.case_id,
-            order_no = %input.order_no,
-        );
-        instrument_traced(
-            span,
+        let span = traced_span(
+            info_span!(
+                "activity.reconcile_refund_payment",
+                workflow_id = %input.workflow_id,
+                trace_id = %input.trace_id,
+                case_id = %input.case_id,
+                order_no = %input.order_no,
+            ),
             input.traceparent.as_deref(),
-            payment::run_reconcile_refund_payment(&self, &input),
-        )
-        .await
+        );
+        payment::run_reconcile_refund_payment(&self, input)
+            .instrument(span)
+            .await
     }
 
     /// Reconciles the latest balance-holding transaction for a case after payment retries exhaust.
@@ -252,19 +254,19 @@ impl RefundActivities {
         _ctx: ActivityContext,
         input: ReconcileCasePaymentInput,
     ) -> Result<Option<ReconcileRefundActivityOutput>, ActivityError> {
-        let span = info_span!(
-            "activity.reconcile_case_payment_on_exhaustion",
-            workflow_id = %input.workflow_id,
-            trace_id = %input.trace_id,
-            case_id = %input.case_id,
-            order_no = %input.order_no,
-        );
-        instrument_traced(
-            span,
+        let span = traced_span(
+            info_span!(
+                "activity.reconcile_case_payment_on_exhaustion",
+                workflow_id = %input.workflow_id,
+                trace_id = %input.trace_id,
+                case_id = %input.case_id,
+                order_no = %input.order_no,
+            ),
             input.traceparent.as_deref(),
-            payment::run_reconcile_case_payment_on_exhaustion(&self, &input),
-        )
-        .await
+        );
+        payment::run_reconcile_case_payment_on_exhaustion(&self, input)
+            .instrument(span)
+            .await
     }
 
     /// Sends a `LINE` reply (or falls back to push notification) to the customer.
@@ -277,13 +279,15 @@ impl RefundActivities {
         ctx: ActivityContext,
         input: NotifyCustomerInput,
     ) -> Result<(), ActivityError> {
-        let span = info_span!(
-            "activity.notify_line_customer",
-            workflow_id = ?input.outbox.as_ref().map(|m| m.workflow_id.as_str()),
-            trace_id = ?input.outbox.as_ref().map(|m| m.trace_id.as_str()),
-            case_id = ?input.outbox.as_ref().and_then(|m| m.case_id),
+        let span = traced_span(
+            info_span!(
+                "activity.notify_line_customer",
+                workflow_id = ?input.outbox.as_ref().map(|m| m.workflow_id.as_str()),
+                trace_id = ?input.outbox.as_ref().map(|m| m.trace_id.as_str()),
+                case_id = ?input.outbox.as_ref().and_then(|m| m.case_id),
+            ),
+            input.traceparent.as_deref(),
         );
-        infrastructure::attach_parent_traceparent(&span, input.traceparent.as_deref());
         lifecycle::run_notify_line_customer(&self, &ctx, input)
             .instrument(span)
             .await
@@ -296,18 +300,18 @@ impl RefundActivities {
         _ctx: ActivityContext,
         input: MarkCaseTerminalInput,
     ) -> Result<(), ActivityError> {
-        let span = info_span!(
-            "activity.mark_case_terminal",
-            trace_id = %input.trace_id,
-            case_id = %input.case_id,
-            target_status = input.target_status.as_str(),
-        );
-        instrument_traced(
-            span,
+        let span = traced_span(
+            info_span!(
+                "activity.mark_case_terminal",
+                trace_id = %input.trace_id,
+                case_id = %input.case_id,
+                target_status = input.target_status.as_str(),
+            ),
             input.traceparent.as_deref(),
-            lifecycle::run_mark_case_terminal(&self, &input),
-        )
-        .await
+        );
+        lifecycle::run_mark_case_terminal(&self, &input)
+            .instrument(span)
+            .await
     }
 }
 

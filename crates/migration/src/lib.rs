@@ -1,10 +1,32 @@
 //! Database schema migrations powered by `SeaORM` 2.0.
 
+#![allow(elided_lifetimes_in_paths)]
+
 pub use sea_orm_migration::MigratorTrait;
 use sea_orm_migration::{
     prelude::*,
     sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait},
 };
+
+macro_rules! sql_migration {
+    ($up:expr, $down:expr) => {
+        #[derive(DeriveMigrationName)]
+        pub struct Migration;
+
+        #[async_trait::async_trait]
+        impl MigrationTrait for Migration {
+            async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+                manager.get_connection().execute_unprepared($up).await?;
+                Ok(())
+            }
+
+            async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+                manager.get_connection().execute_unprepared($down).await?;
+                Ok(())
+            }
+        }
+    };
+}
 
 mod m20261215_000001_create_core_tables;
 mod m20261215_000002_relax_refund_case_workflow_id_unique;

@@ -26,7 +26,6 @@ import {
   initCasesPagination,
   initManualResolveDialog,
   loadCases,
-  onCaseStatusFilterChange,
   openManualResolveDialog,
   resetCasesView,
 } from "./modules/cases.js";
@@ -40,7 +39,6 @@ import {
   batchRetryVisibleNotifications,
   initNotificationsPagination,
   loadNotifications,
-  onNotificationStatusFilterChange,
   resetNotificationsView,
   retrySingleNotification,
 } from "./modules/notifications.js";
@@ -190,7 +188,7 @@ async function login() {
 
   passwordEl.value = "";
   if (totpEl) totpEl.value = "";
-  bumpAuthGeneration();
+  clearSessionUi();
   setJwtToken(data.access_token);
   updateAuthUi(data.role);
   if (data.mfa_setup_required) {
@@ -248,37 +246,25 @@ document.addEventListener("DOMContentLoaded", () => {
   initCasesPagination();
   initUsersPagination();
   updateAuthUi(null);
-  document.getElementById("loginForm")?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    withButtonBusy(document.getElementById("loginBtn"), login);
-  });
-  document.getElementById("mfaSettingsBtn")?.addEventListener("click", () => {
-    openMfaDialog();
-  });
-  document.getElementById("logoutBtn")?.addEventListener("click", (event) => {
-    withButtonBusy(event.currentTarget, logout);
-  });
-  document.getElementById("createOrderForm")?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    withButtonBusy(document.getElementById("createOrderBtn"), createOrder);
-  });
-  document.getElementById("createUserForm")?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    withButtonBusy(document.getElementById("createUserBtn"), createUser);
-  });
   const bindBusyClick = (id, fn) => {
     const el = document.getElementById(id);
     el?.addEventListener("click", () => withButtonBusy(el, fn));
   };
+  const bindBusySubmit = (formId, btnId, fn) => {
+    document.getElementById(formId)?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      withButtonBusy(document.getElementById(btnId), fn);
+    });
+  };
+  bindBusySubmit("loginForm", "loginBtn", login);
+  bindBusyClick("mfaSettingsBtn", openMfaDialog);
+  bindBusyClick("logoutBtn", logout);
+  bindBusySubmit("createOrderForm", "createOrderBtn", createOrder);
+  bindBusySubmit("createUserForm", "createUserBtn", createUser);
   bindBusyClick("refreshBtn", loadApprovals);
-  document.getElementById("verifyAuditBtn")?.addEventListener("click", (event) => {
-    withButtonBusy(event.currentTarget, verifyAudit);
-  });
+  bindBusyClick("verifyAuditBtn", verifyAudit);
   document.getElementById("closeDetailBtn")?.addEventListener("click", closeCaseDetail);
   bindBusyClick("refreshNotificationsBtn", loadNotifications);
-  document
-    .getElementById("notificationStatusFilter")
-    ?.addEventListener("change", onNotificationStatusFilterChange);
   document
     .getElementById("batchRetryNotificationsBtn")
     ?.addEventListener("click", batchRetryVisibleNotifications);
@@ -286,7 +272,6 @@ document.addEventListener("DOMContentLoaded", () => {
   bindBusyClick("loadCustomerOrdersBtn", loadCustomerOrders);
   bindBusyClick("refreshUsersBtn", loadUsers);
   bindBusyClick("refreshCasesBtn", loadCases);
-  document.getElementById("caseStatusFilter")?.addEventListener("change", onCaseStatusFilterChange);
   document.getElementById("recentLineUsers")?.addEventListener("change", (event) => {
     const val = event.target.value;
     if (val) {

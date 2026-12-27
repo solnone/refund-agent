@@ -17,17 +17,17 @@ use super::{RefundActivities, WORKFLOW_ACTOR_ID, errors::map_refund_execution_er
 
 pub(super) async fn run_execute_refund_payment(
     act: &RefundActivities,
-    input: &ExecuteRefundActivityInput,
+    input: ExecuteRefundActivityInput,
 ) -> Result<ExecuteRefundActivityOutput, ActivityError> {
     let outcome = act
         .refund_execution_service()
         .execute_refund(ExecuteRefundCommand {
-            trace_id: input.trace_id.clone(),
+            trace_id: input.trace_id,
             case_id: input.case_id,
-            order_no: input.order_no.clone(),
+            order_no: input.order_no,
             amount: input.amount,
-            reason: input.reason.clone(),
-            provider_idempotency_key: Some(input.provider_idempotency_key.clone()),
+            reason: input.reason,
+            provider_idempotency_key: Some(input.provider_idempotency_key),
             actor_type: ActorType::Workflow,
             actor_id: WORKFLOW_ACTOR_ID.to_owned(),
         })
@@ -59,15 +59,15 @@ pub(super) async fn run_execute_refund_payment(
 
 pub(super) async fn run_reconcile_refund_payment(
     act: &RefundActivities,
-    input: &ReconcileRefundActivityInput,
+    input: ReconcileRefundActivityInput,
 ) -> Result<ReconcileRefundActivityOutput, ActivityError> {
     let outcome = act
         .refund_execution_service()
         .reconcile_refund(ReconcileRefundCommand {
-            trace_id: input.trace_id.clone(),
+            trace_id: input.trace_id,
             tx_id: input.tx_id,
             expected_case_id: Some(input.case_id),
-            order_no: Some(input.order_no.clone()),
+            order_no: Some(input.order_no),
             actor_type: ActorType::Workflow,
             actor_id: WORKFLOW_ACTOR_ID.to_owned(),
             fail_on_not_found: input.fail_on_not_found,
@@ -80,14 +80,14 @@ pub(super) async fn run_reconcile_refund_payment(
 
 pub(super) async fn run_reconcile_case_payment_on_exhaustion(
     act: &RefundActivities,
-    input: &ReconcileCasePaymentInput,
+    input: ReconcileCasePaymentInput,
 ) -> Result<Option<ReconcileRefundActivityOutput>, ActivityError> {
     let outcome = act
         .refund_execution_service()
         .reconcile_latest_open_for_case(ReconcileCaseLatestCommand {
-            trace_id: input.trace_id.clone(),
+            trace_id: input.trace_id,
             case_id: input.case_id,
-            order_no: Some(input.order_no.clone()),
+            order_no: Some(input.order_no),
             actor_type: ActorType::Workflow,
             actor_id: WORKFLOW_ACTOR_ID.to_owned(),
             fail_on_not_found: true,

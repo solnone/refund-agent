@@ -80,12 +80,9 @@ impl Order {
                 "reserved refund amount must not be negative".to_owned(),
             ));
         }
-        self.apply_refund(refund_amount)?;
-        let available = self
-            .remaining_refundable()?
-            .minor()
-            .saturating_sub(reserved_minor);
-        if refund_amount.minor() > available {
+        let (new_refunded, _) = self.apply_refund(refund_amount)?;
+        let remaining_after = self.amount.checked_sub(new_refunded)?;
+        if remaining_after.minor() < reserved_minor {
             return Err(DomainError::Conflict(
                 "insufficient refundable balance after outstanding refund reservations".to_owned(),
             ));

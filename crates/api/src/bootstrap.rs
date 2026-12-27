@@ -11,8 +11,8 @@ use domain::{
     UserRepository, UserRole,
 };
 use infrastructure::{
-    AppConfig, PgAuditLogRepository, PgUserRepository, connect_database, validate_user_email,
-    validate_user_password,
+    AppConfig, DatabaseConnection, PgAuditLogRepository, PgUserRepository, TelemetryGuard,
+    connect_database, init_telemetry, validate_user_email, validate_user_password,
 };
 use migration::run_locked_migrations;
 use secrecy::SecretString;
@@ -242,6 +242,27 @@ fn read_password(source: &PasswordSource) -> anyhow::Result<SecretString> {
     }
 }
 
+/// Loads configuration, initializes telemetry, connects to PostgreSQL, and runs locked migrations.
+pub async fn connect_and_migrate_from_env(
+    service_name: &str,
+) -> anyhow::Result<(AppConfig, DatabaseConnection, TelemetryGuard)> {
+    let config = AppConfig::from_env().context("failed to load application configuration")?;
+    let log_guard = init_telemetry(
+        config.log_format,
+        service_name,
+        &config.log_file,
+        &config.otel,
+    )
+    .context("failed to initialize telemetry")?;
+    let db = connect_database(&config)
+        .await
+        .context("failed to connect to PostgreSQL")?;
+    run_locked_migrations(&db)
+        .await
+        .context("failed to run SeaORM database migrations")?;
+    Ok((config, db, log_guard))
+}
+
 /// Entrypoint executed by `refund-api bootstrap-admin ...`.
 pub async fn run_bootstrap_cli(args: Vec<String>) -> anyhow::Result<()> {
     let parsed = match parse_bootstrap_args(args)? {
@@ -259,17 +280,11 @@ pub async fn run_bootstrap_cli(args: Vec<String>) -> anyhow::Result<()> {
     };
     let password = read_password(&parsed.password_source)?;
 
-    let config = AppConfig::from_env().context("failed to load application configuration")?;
-    let db = connect_database(&config)
-        .await
-        .context("failed to connect to PostgreSQL")?;
-    run_locked_migrations(&db)
-        .await
-        .context("failed to run SeaORM database migrations")?;
+    let (config, db, _log_guard) = connect_and_migrate_from_env("refund-bootstrap-admin").await?;
 
     let users = PgUserRepository::new(db.clone());
     let audit_logs = PgAuditLogRepository::with_shards(db, config.audit_chain_shards)
-        .with_hmac_key(config.audit_hmac_key.clone());
+        .with_hmac_key(config.audit_hmac_key);
 
     let outcome = bootstrap_user_with_repos(
         &users,

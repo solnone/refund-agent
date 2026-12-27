@@ -178,12 +178,6 @@ impl_fixed_window_limiter_ctors!(
 );
 
 impl LoginRateLimiter {
-    /// Records an attempt for `key`; returns [`RateLimitError`] when limited or store fails.
-    #[cfg(test)]
-    async fn check_and_record(&self, key: &str) -> Result<(), RateLimitError> {
-        self.inner.evaluate(&[(key, self.inner.max_requests)]).await
-    }
-
     /// Applies composite rate limiting on `(client_ip, email_hash)`, `email_hash`
     /// (`2 * max_attempts`), and `client_ip` (`3 * max_attempts`) without incrementing
     /// any bucket when a request is rejected.
@@ -305,13 +299,30 @@ mod tests {
     #[tokio::test]
     async fn login_rate_limiter_blocks_after_max_attempts() {
         let limiter = LoginRateLimiter::new(2, Duration::from_secs(60));
-        assert!(limiter.check_and_record("user@example.com").await.is_ok());
-        assert!(limiter.check_and_record("user@example.com").await.is_ok());
+        assert!(
+            limiter
+                .check_and_record_login("10.0.0.1", "user@example.com")
+                .await
+                .is_ok()
+        );
+        assert!(
+            limiter
+                .check_and_record_login("10.0.0.1", "user@example.com")
+                .await
+                .is_ok()
+        );
         assert!(matches!(
-            limiter.check_and_record("user@example.com").await,
+            limiter
+                .check_and_record_login("10.0.0.1", "user@example.com")
+                .await,
             Err(RateLimitError::Limited { .. })
         ));
-        assert!(limiter.check_and_record("other@example.com").await.is_ok());
+        assert!(
+            limiter
+                .check_and_record_login("10.0.0.1", "other@example.com")
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]

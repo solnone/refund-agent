@@ -7,10 +7,7 @@ use rig_core::completion::{
 use tracing::warn;
 
 use crate::{
-    guardrails::{
-        SAFE_FALLBACK_REPLY, SYSTEM_PREAMBLE, push_alternating_turn, sanitize_agent_decision,
-        turns_to_messages,
-    },
+    guardrails::{SAFE_FALLBACK_REPLY, SYSTEM_PREAMBLE, push_alternating_turn, turns_to_messages},
     intent::{RefundIntentDecision, TurnRole},
 };
 
@@ -23,49 +20,73 @@ pub(super) fn finalization_preamble() -> String {
 
 fn render_message_parts<T: serde::Serialize>(
     content: &[T],
-    format_item: impl Fn(&T) -> Option<String>,
+    format_item: impl Fn(&T, &mut String) -> bool,
 ) -> String {
-    let mut parts = Vec::with_capacity(content.len());
+    let mut out = String::new();
     for item in content {
-        if let Some(rendered) = format_item(item) {
-            parts.push(rendered);
-        } else if let Ok(json) = serde_json::to_string(item) {
-            parts.push(json);
+        let start_len = out.len();
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        let before_item = out.len();
+        if format_item(item, &mut out) {
+            continue;
+        }
+        if let Ok(json) = serde_json::to_string(item) {
+            out.push_str(&json);
+        } else {
+            out.truncate(start_len);
+            continue;
+        }
+        if out.len() == before_item {
+            out.truncate(start_len);
         }
     }
-    parts.join("\n")
+    out
 }
 
 fn render_user_message_text(content: &[UserContent]) -> String {
-    render_message_parts(content, |item| match item {
-        UserContent::Text(t) => Some(t.text.clone()),
-        UserContent::ToolResult(tr) => {
-            let body = tr
-                .content
-                .iter()
-                .map(|c| {
-                    c.as_text().map_or_else(
-                        || serde_json::to_string(c).unwrap_or_default(),
-                        str::to_owned,
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            Some(format!("[tool_result {}] {body}", tr.name.as_str()))
+    use std::fmt::Write as _;
+    render_message_parts(content, |item, out| match item {
+        UserContent::Text(t) => {
+            out.push_str(&t.text);
+            true
         }
-        _ => None,
+        UserContent::ToolResult(tr) => {
+            let _ = write!(out, "[tool_result {}] ", tr.name.as_str());
+            for (idx, c) in tr.content.iter().enumerate() {
+                if idx > 0 {
+                    out.push(' ');
+                }
+                if let Some(text) = c.as_text() {
+                    out.push_str(text);
+                } else if let Ok(json) = serde_json::to_string(c) {
+                    out.push_str(&json);
+                }
+            }
+            true
+        }
+        _ => false,
     })
 }
 
 fn render_assistant_message_text(content: &[AssistantContent]) -> String {
-    render_message_parts(content, |item| match item {
-        AssistantContent::Text(t) => Some(t.text.clone()),
-        AssistantContent::ToolCall(tc) => Some(format!(
-            "[tool_call {}] {}",
-            tc.function.name.as_str(),
-            tc.function.arguments_value()
-        )),
-        _ => None,
+    use std::fmt::Write as _;
+    render_message_parts(content, |item, out| match item {
+        AssistantContent::Text(t) => {
+            out.push_str(&t.text);
+            true
+        }
+        AssistantContent::ToolCall(tc) => {
+            let _ = write!(
+                out,
+                "[tool_call {}] {}",
+                tc.function.name.as_str(),
+                tc.function.arguments_value()
+            );
+            true
+        }
+        _ => false,
     })
 }
 
@@ -149,7 +170,7 @@ pub(super) fn try_parse_decision(raw_text: &str) -> Option<RefundIntentDecision>
 
 pub(super) fn parse_decision_or_clarify(raw_text: &str) -> RefundIntentDecision {
     if let Some(parsed) = try_parse_decision(raw_text) {
-        return sanitize_agent_decision(parsed);
+        return parsed;
     }
     warn!("LLM returned non-JSON or invalid RefundIntentDecision; falling back to clarification");
     RefundIntentDecision::NeedClarification {

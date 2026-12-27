@@ -197,7 +197,7 @@ pub async fn retry_notification(
         &state,
         NewAuditLog {
             trace_id: trace_id.clone(),
-            workflow_id: requeued.workflow_id.clone(),
+            workflow_id: requeued.workflow_id,
             entity_type,
             entity_id,
             actor_type: ActorType::Human,

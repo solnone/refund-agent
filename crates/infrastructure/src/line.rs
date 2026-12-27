@@ -219,9 +219,10 @@ impl MockLineNotifier {
                 "LINE simulator outbound message"
             );
         }
-        let mut guard = self.sent.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("mock line notifier lock poisoned: {err}"))
-        })?;
+        let mut guard = self
+            .sent
+            .lock()
+            .map_err(|err| crate::internal::lock_err("mock line notifier", err))?;
         guard.push(RecordedLineMessage {
             target: target.to_owned(),
             kind: kind.to_owned(),
@@ -255,7 +256,7 @@ impl LineNotifier for MockLineNotifier {
 
 /// Production LINE Messaging API binary content client (downloads uploaded images with strict size cap).
 #[derive(Clone)]
-pub struct HttpLineContentFetcher {
+pub(crate) struct HttpLineContentFetcher {
     client: Client,
     channel_access_token: SecretString,
 }
@@ -389,9 +390,10 @@ impl LineContentFetcher for MockLineContentFetcher {
         &self,
         message_id: &str,
     ) -> Result<DownloadedLineContent, DomainError> {
-        let guard = self.contents.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("mock line content lock poisoned: {err}"))
-        })?;
+        let guard = self
+            .contents
+            .lock()
+            .map_err(|err| crate::internal::lock_err("mock line content", err))?;
         guard.get(message_id).cloned().ok_or_else(|| {
             DomainError::NotFound(format!("LINE message content '{message_id}' not found"))
         })
@@ -449,7 +451,7 @@ pub fn build_line_notifier(config: &AppConfig) -> Result<Arc<dyn LineNotifier>, 
 }
 
 /// Builds the configured [`LineContentFetcher`] adapter from [`AppConfig`].
-pub fn build_line_content_fetcher(
+pub(crate) fn build_line_content_fetcher(
     config: &AppConfig,
 ) -> Result<Arc<dyn LineContentFetcher>, DomainError> {
     match resolve_line_adapter_mode(config)? {

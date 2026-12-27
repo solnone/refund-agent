@@ -248,10 +248,17 @@ impl RefundSettlementRepository for InMemoryRefundSettlementRepository {
         }
 
         let next_tx_status = tx.status.transition_to(RefundTxStatus::Succeeded)?;
-        // Enforce case state transition strictly BEFORE mutating order balance or tx.
+        // Enforce case state transition and version overflow strictly BEFORE mutating order or tx.
         let next_case_status = case
             .status
             .resolve_gateway_settlement(cmd.allow_failed_manual_review_resolution)?;
+        let next_case_version = if case.status == next_case_status {
+            case.version
+        } else {
+            case.version
+                .checked_add(1)
+                .ok_or_else(|| DomainError::Conflict("refund case version overflow".to_owned()))?
+        };
 
         let now = Utc::now();
         let updated_order = match case.order_id {
@@ -273,7 +280,11 @@ impl RefundSettlementRepository for InMemoryRefundSettlementRepository {
         }
         tx.updated_at = now;
 
-        set_case_status(case, next_case_status, now)?;
+        if case.status != next_case_status {
+            case.version = next_case_version;
+            case.status = next_case_status;
+            case.updated_at = now;
+        }
 
         let outbox_notification =
             self.finalize_tx_side_effects(cmd.outbox_notification, cmd.audit_entry)?;

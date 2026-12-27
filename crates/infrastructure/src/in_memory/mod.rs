@@ -23,7 +23,7 @@ pub use settlement::InMemoryRefundSettlementRepository;
 pub use user::InMemoryUserRepository;
 
 pub(super) fn lock_err<T>(err: &std::sync::PoisonError<T>) -> DomainError {
-    DomainError::Infrastructure(format!("in-memory repository lock poisoned: {err}"))
+    crate::internal::lock_err("in-memory repository", err)
 }
 
 pub(super) fn paginate<T>(items: Vec<T>, limit: u64, offset: u64) -> Vec<T> {

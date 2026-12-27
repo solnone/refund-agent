@@ -294,7 +294,15 @@ async fn evaluate_case_retry_is_idempotent_and_avoids_duplicate_approval_tasks()
 
     assert_eq!(first.case_id, second.case_id);
     assert_eq!(first.approval_task_id, second.approval_task_id);
-    assert_eq!(harness.approvals.list_pending().await.unwrap().len(), 1);
+    assert_eq!(
+        harness
+            .approvals
+            .list_pending_paginated(100, 0)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -925,7 +933,7 @@ async fn notify_line_customer_falls_back_to_push_when_reply_token_fails() {
 async fn notify_line_customer_with_outbox_persists_failure_and_dedupes_sent() {
     use domain::{NotificationEventKind, NotificationOutboxRepository, NotificationStatus};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use workflows::NotifyOutboxMeta;
+    use workflows::types::NotifyOutboxMeta;
 
     struct FlakyNotifier {
         fail: AtomicBool,

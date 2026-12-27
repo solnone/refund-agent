@@ -79,14 +79,6 @@ impl AuditLogRepository for TestAuditRepoWrapper {
         self.check_fail()?;
         self.inner.append(entry).await
     }
-    async fn list_by_entity(
-        &self,
-        entity_type: &str,
-        entity_id: &str,
-    ) -> Result<Vec<AuditLogEntry>, DomainError> {
-        self.check_fail()?;
-        self.inner.list_by_entity(entity_type, entity_id).await
-    }
     async fn list_by_entity_after_id(
         &self,
         entity_type: &str,
@@ -98,10 +90,6 @@ impl AuditLogRepository for TestAuditRepoWrapper {
         self.inner
             .list_by_entity_after_id(entity_type, entity_id, after_id, limit)
             .await
-    }
-    async fn list_all_ordered(&self, limit: u64) -> Result<Vec<AuditLogEntry>, DomainError> {
-        self.check_fail()?;
-        self.inner.list_all_ordered(limit).await
     }
     async fn list_after_id(
         &self,

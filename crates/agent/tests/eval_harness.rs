@@ -9,9 +9,8 @@ use infrastructure::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    intent::{AgentAnalysisInput, AgentAnalysisOutput, ConversationTurn, RefundIntentDecision},
-    service::RefundAgent,
+use agent::{
+    AgentAnalysisInput, AgentAnalysisOutput, ConversationTurn, RefundAgent, RefundIntentDecision,
 };
 
 /// Seeded order fixture scoped to a single evaluation case.
@@ -239,7 +238,11 @@ fn decision_checked_fields(decision: &RefundIntentDecision) -> Vec<(&'static str
 
 fn score_case_output(case: &EvalCase, output: &AgentAnalysisOutput) -> EvalCaseResult {
     let mut failures = Vec::new();
-    let actual_kind = output.decision.kind_str();
+    let actual_kind = match &output.decision {
+        RefundIntentDecision::NeedClarification { .. } => "NeedClarification",
+        RefundIntentDecision::ReadyForEvaluation { .. } => "ReadyForEvaluation",
+        RefundIntentDecision::OutOfScope { .. } => "OutOfScope",
+    };
     let (actual_order, actual_minor) = match &output.decision {
         RefundIntentDecision::ReadyForEvaluation {
             order_no,

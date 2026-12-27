@@ -9,7 +9,7 @@ import {
   withButtonBusy,
 } from "./api.js";
 import { closeCaseDetail } from "./case_detail.js";
-import { closeModalDialog, initModalDialog } from "./dialog.js";
+import { createModalController } from "./dialog.js";
 import {
   bindPagerControls,
   buildStatusPagedUrl,
@@ -28,18 +28,14 @@ import {
 
 const casesPager = createPagerState();
 let pendingManualResolve = null;
-let manualDialogInitialized = false;
 
 export function initCasesPagination() {
-  bindPagerControls("cases", casesPager, loadCases);
-}
-
-export function onCaseStatusFilterChange() {
-  casesPager.page = 0;
-  loadCases();
+  bindPagerControls("cases", casesPager, loadCases, { filterSelectId: "caseStatusFilter" });
 }
 
 export function resetCasesView() {
+  const filterEl = document.getElementById("caseStatusFilter");
+  if (filterEl) filterEl.value = "FAILED_MANUAL_REVIEW";
   resetPager("cases", casesPager);
   renderEmptyRow(document.getElementById("manualReviewRows"), 5, "請先登入後查詢案件");
 }
@@ -57,11 +53,12 @@ export async function loadCases() {
     errorText: "載入案件失敗",
     emptyText: "目前無符合條件的案件",
     renderRows: ({ tbody, rows, role }) => {
-      if (rows.length === 0) return;
       const showResolve = canResolveManualCases(role);
       tbody.innerHTML = rows
         .map((c) => {
-          const caseId = escapeHtml(c.id);
+          const rawCaseId = String(c.id ?? "");
+          const caseId = escapeHtml(rawCaseId);
+          const caseShortId = escapeHtml(rawCaseId.slice(0, 8));
           const canAct = showResolve && c.status === "FAILED_MANUAL_REVIEW";
           const resolveButtons = canAct
             ? `<button type="button" class="approve" data-action="manual-resolve" data-case-id="${caseId}" data-resolution="MARK_REFUNDED">人工標記已退</button>
@@ -71,7 +68,7 @@ export async function loadCases() {
       <tr>
         <td>
           <div><strong>${escapeHtml(c.case_no)}</strong></div>
-          <div class="muted">${escapeHtml(c.customer_line_id)} · <code>${caseId.slice(0, 8)}</code></div>
+          <div class="muted">${escapeHtml(c.customer_line_id)} · <code>${caseShortId}</code></div>
         </td>
         <td>
           <div>${escapeHtml(formatMoney(c.requested_minor, c.currency))}</div>
@@ -82,10 +79,10 @@ export async function loadCases() {
           <div class="reason" title="${escapeHtml(c.reason || "—")}">${escapeHtml(c.reason || "—")}</div>
         </td>
         <td><span class="muted">${escapeHtml(c.updated_at)}</span></td>
-        <td class="row">
+        <td><div class="row">
           <button type="button" class="secondary" data-action="inspect-case" data-case-id="${caseId}">檢視詳情</button>
           ${resolveButtons}
-        </td>
+        </div></td>
       </tr>`;
         })
         .join("");
@@ -117,73 +114,73 @@ function resetManualDialogState() {
   if (errorEl) errorEl.textContent = "";
 }
 
+const manualResolveModal = createModalController({
+  dialogId: "manualResolveDialog",
+  cancelBtnId: "cancelManualResolveBtn",
+  onReset: resetManualDialogState,
+  onSetup: (dialog) => {
+    const { form, refInput, noteInput, notifyCheckbox, errorEl, submitBtn } = getManualDialogEls();
+    if (!form || !refInput || !noteInput) return;
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!pendingManualResolve) {
+        dialog.close("cancel");
+        return;
+      }
+      const { caseId, resolution, idemKey } = pendingManualResolve;
+      const manualReference = resolution === "MARK_REFUNDED" ? refInput.value.trim() : null;
+      const note = noteInput.value.trim() || null;
+
+      if (resolution === "MARK_REFUNDED" && !manualReference) {
+        if (errorEl) errorEl.textContent = "MARK_REFUNDED 必須填寫憑證編號";
+        refInput.focus();
+        return;
+      }
+      if (resolution === "CLOSE_REJECTED" && !note) {
+        if (errorEl) errorEl.textContent = "CLOSE_REJECTED 必須填寫駁回原因";
+        noteInput.focus();
+        return;
+      }
+      if (errorEl) errorEl.textContent = "";
+
+      await withButtonBusy(submitBtn, async () => {
+        const { ok, data } = await fetchJson(
+          `/api/v1/cases/${encodeURIComponent(caseId)}/manual-resolution`,
+          {
+            method: "POST",
+            headers: authHeaders({
+              "Content-Type": "application/json",
+              "Idempotency-Key": idemKey,
+            }),
+            body: JSON.stringify({
+              resolution,
+              manual_reference: manualReference,
+              note,
+              notify_customer: notifyCheckbox ? notifyCheckbox.checked : true,
+            }),
+          }
+        );
+        out(data);
+        if (ok) {
+          dialog.close("submitted");
+          if (getActiveDetailCaseId() === caseId) {
+            closeCaseDetail();
+          }
+          await loadCases();
+        } else if (errorEl) {
+          errorEl.textContent = "結案失敗，請查看下方執行結果";
+        }
+      });
+    });
+  },
+});
+
 export function closeManualResolveDialog() {
-  closeModalDialog(getManualDialogEls().dialog, resetManualDialogState);
+  manualResolveModal.close();
 }
 
 export function initManualResolveDialog() {
-  if (manualDialogInitialized) return;
-  const { dialog, form, refInput, noteInput, notifyCheckbox, errorEl, cancelBtn, submitBtn } =
-    getManualDialogEls();
-  if (!dialog || !form || !refInput || !noteInput) return;
-  manualDialogInitialized = true;
-
-  initModalDialog(dialog, {
-    cancelBtn,
-    onClose: resetManualDialogState,
-  });
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (!pendingManualResolve) {
-      dialog.close("cancel");
-      return;
-    }
-    const { caseId, resolution, idemKey } = pendingManualResolve;
-    const manualReference = resolution === "MARK_REFUNDED" ? refInput.value.trim() : null;
-    const note = noteInput.value.trim() || null;
-
-    if (resolution === "MARK_REFUNDED" && !manualReference) {
-      if (errorEl) errorEl.textContent = "MARK_REFUNDED 必須填寫憑證編號";
-      refInput.focus();
-      return;
-    }
-    if (resolution === "CLOSE_REJECTED" && !note) {
-      if (errorEl) errorEl.textContent = "CLOSE_REJECTED 必須填寫駁回原因";
-      noteInput.focus();
-      return;
-    }
-    if (errorEl) errorEl.textContent = "";
-
-    await withButtonBusy(submitBtn, async () => {
-      const { ok, data } = await fetchJson(
-        `/api/v1/cases/${encodeURIComponent(caseId)}/manual-resolution`,
-        {
-          method: "POST",
-          headers: authHeaders({
-            "Content-Type": "application/json",
-            "Idempotency-Key": idemKey,
-          }),
-          body: JSON.stringify({
-            resolution,
-            manual_reference: manualReference,
-            note,
-            notify_customer: notifyCheckbox ? notifyCheckbox.checked : true,
-          }),
-        }
-      );
-      out(data);
-      if (ok) {
-        dialog.close("submitted");
-        if (getActiveDetailCaseId() === caseId) {
-          closeCaseDetail();
-        }
-        await loadCases();
-      } else if (errorEl) {
-        errorEl.textContent = "結案失敗，請查看下方執行結果";
-      }
-    });
-  });
+  manualResolveModal.init();
 }
 
 export function openManualResolveDialog(caseId, resolution) {
@@ -191,10 +188,9 @@ export function openManualResolveDialog(caseId, resolution) {
     out("僅 FINANCE_APPROVER 或 ADMIN 可執行異常案件人工結案");
     return;
   }
-  initManualResolveDialog();
-  const { dialog, actionEl, caseEl, refField, refInput, noteInput, notifyCheckbox, errorEl } =
+  const { actionEl, caseEl, refField, refInput, noteInput, notifyCheckbox, errorEl } =
     getManualDialogEls();
-  if (!dialog || !refInput || !noteInput) return;
+  if (!refInput || !noteInput) return;
 
   pendingManualResolve = {
     caseId,
@@ -208,6 +204,5 @@ export function openManualResolveDialog(caseId, resolution) {
   noteInput.value = "";
   if (notifyCheckbox) notifyCheckbox.checked = true;
   if (errorEl) errorEl.textContent = "";
-  dialog.showModal();
-  (resolution === "MARK_REFUNDED" ? refInput : noteInput).focus();
+  manualResolveModal.open(resolution === "MARK_REFUNDED" ? refInput : noteInput);
 }

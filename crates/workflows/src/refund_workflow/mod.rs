@@ -126,6 +126,9 @@ impl RefundWorkflow {
         ctx: &mut SyncWorkflowContext<Self>,
         msg: CustomerMessageSignal,
     ) {
+        if self.seen_event_ids.contains(&msg.event_id) {
+            return;
+        }
         if self.pending_messages.len() >= MAX_PENDING_MESSAGES {
             if !ctx.is_replaying() {
                 tracing::warn!(
@@ -137,9 +140,8 @@ impl RefundWorkflow {
             }
             return;
         }
-        if self.seen_event_ids.insert(msg.event_id.clone()) {
-            self.pending_messages.push_back(msg);
-        }
+        self.seen_event_ids.insert(msg.event_id.clone());
+        self.pending_messages.push_back(msg);
     }
 
     /// Validates that human approval update targets an awaiting approval task.
@@ -301,6 +303,18 @@ pub(super) fn llm_activity_options() -> ActivityOptions {
             LLM_ACTIVITY_RETRY_MAX_ATTEMPTS,
         ))
         .build()
+}
+
+/// Propagates Temporal workflow cancellation immediately while boxing non-cancellation
+/// activity errors for caller-specific recovery or fallback logic.
+pub(super) fn non_cancelled_error<T>(
+    res: Result<T, temporalio_sdk::ActivityExecutionError>,
+) -> WorkflowResult<Result<T, Box<temporalio_sdk::ActivityExecutionError>>> {
+    match res {
+        Ok(val) => Ok(Ok(val)),
+        Err(err @ temporalio_sdk::ActivityExecutionError::Cancelled(_)) => Err(err.into()),
+        Err(err) => Ok(Err(Box::new(err))),
+    }
 }
 
 #[cfg(test)]

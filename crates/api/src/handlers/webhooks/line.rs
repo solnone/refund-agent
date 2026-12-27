@@ -29,7 +29,7 @@ struct LineWebhookPayload {
 struct LineEvent {
     #[serde(rename = "type")]
     event_type: String,
-    #[serde(rename = "webhookEventId")]
+    #[serde(default, rename = "webhookEventId")]
     webhook_event_id: String,
     #[serde(rename = "replyToken")]
     reply_token: Option<String>,
@@ -117,7 +117,6 @@ pub async fn line_webhook(
                 processed += 1;
                 workflow_ids.push(workflow_id);
             }
-            IngestedEvent::Followed => {}
             IngestedEvent::Deduplicated { .. } => {
                 deduplicated += 1;
             }
@@ -146,14 +145,12 @@ async fn dispatch_line_event(
         "follow" => {
             let res = ingest_line_follow_event(state, trace_id, webhook_event_id, customer_line_id)
                 .await?;
-            Ok(Some(match res {
+            match res {
                 IngestedEvent::RateLimited { retry_after_secs } => {
-                    IngestedEvent::RateLimited { retry_after_secs }
+                    Ok(Some(IngestedEvent::RateLimited { retry_after_secs }))
                 }
-                IngestedEvent::Processed { .. }
-                | IngestedEvent::Followed
-                | IngestedEvent::Deduplicated { .. } => IngestedEvent::Followed,
-            }))
+                IngestedEvent::Processed { .. } | IngestedEvent::Deduplicated { .. } => Ok(None),
+            }
         }
         "message" => {
             let Some(message) = event.message.as_ref() else {
@@ -251,7 +248,13 @@ async fn ingest_line_follow_event(
                 .await
                 .map_api_err(trace_id)?;
 
-            Ok((IngestedEvent::Followed, json!({ "followed": true })))
+            Ok((
+                IngestedEvent::Processed {
+                    workflow_id: String::new(),
+                    attachment_id: None,
+                },
+                json!({ "followed": true }),
+            ))
         },
     )
     .await

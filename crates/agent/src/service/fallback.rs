@@ -19,7 +19,7 @@ use super::{
 
 const DEFAULT_FAILOVER_BREAKER_THRESHOLD: u32 = 3;
 const DEFAULT_FAILOVER_BREAKER_COOLDOWN: Duration = Duration::from_secs(60);
-const DEFAULT_MODEL_NOT_FOUND_COOLDOWN: Duration = Duration::from_secs(300);
+const DEFAULT_FATAL_PROVIDER_COOLDOWN: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, Copy)]
 enum CircuitBreakerState {
@@ -78,14 +78,14 @@ enum PermitOutcome<'a> {
 /// Composite `RefundAgent` that fails over to a secondary provider on transient
 /// [`AgentError::Provider`], [`AgentError::ModelNotFound`], and [`AgentError::Authentication`]
 /// failures with a single-probe half-open cooldown circuit breaker.
-pub struct FallbackRefundAgent {
+pub(crate) struct FallbackRefundAgent {
     primary: Arc<dyn RefundAgent>,
     fallback: Arc<dyn RefundAgent>,
     primary_name: &'static str,
     fallback_name: &'static str,
     breaker_threshold: u32,
     breaker_cooldown: Duration,
-    model_not_found_cooldown: Duration,
+    fatal_provider_cooldown: Duration,
     total_budget: Duration,
     primary_budget: Duration,
     breaker: Mutex<CircuitBreakerState>,
@@ -106,7 +106,7 @@ impl FallbackRefundAgent {
             fallback_name,
             breaker_threshold: DEFAULT_FAILOVER_BREAKER_THRESHOLD,
             breaker_cooldown: DEFAULT_FAILOVER_BREAKER_COOLDOWN,
-            model_not_found_cooldown: DEFAULT_MODEL_NOT_FOUND_COOLDOWN,
+            fatal_provider_cooldown: DEFAULT_FATAL_PROVIDER_COOLDOWN,
             total_budget: Duration::from_secs(MAX_TOTAL_ANALYSIS_BUDGET_SECS),
             primary_budget: Duration::from_secs(PRIMARY_FAILOVER_BUDGET_SECS),
             breaker: Mutex::new(CircuitBreakerState::default()),
@@ -287,7 +287,7 @@ impl RefundAgent for FallbackRefundAgent {
                 Ok(output)
             }
             Err(err) if err.is_fatal_provider_error() => {
-                let cooldown = self.model_not_found_cooldown;
+                let cooldown = self.fatal_provider_cooldown;
                 let tripped = self.trip_circuit_immediately(cooldown);
                 let (stage, reason) = if matches!(err, AgentError::Authentication { .. }) {
                     (

@@ -52,6 +52,7 @@ pub use notification::{
     DEFAULT_NOTIFICATION_MAX_ATTEMPTS, NewNotificationOutbox, NotificationChannel,
     NotificationEventKind, NotificationListFilter, NotificationOutboxEntry, NotificationStatus,
     NotificationStatusCounts, canonical_case_notification_dedupe_key,
+    canonical_case_round_notification_dedupe_key,
 };
 pub use order::{Order, OrderStatus, extract_order_no};
 pub use refund::{

@@ -81,6 +81,18 @@ pub fn canonical_case_notification_dedupe_key(
     format!("case:{case_id}:{}", event_kind.as_str())
 }
 
+/// Builds the canonical idempotent deduplication key for a multi-round case milestone notification.
+pub fn canonical_case_round_notification_dedupe_key(
+    case_id: Uuid,
+    event_kind: NotificationEventKind,
+    round: u32,
+) -> String {
+    format!(
+        "{}:r{round}",
+        canonical_case_notification_dedupe_key(case_id, event_kind)
+    )
+}
+
 /// Persisted transactional outbox record for reliable asynchronous customer notification delivery.
 ///
 /// Short-lived LINE `reply_token` values are intentionally never persisted here.

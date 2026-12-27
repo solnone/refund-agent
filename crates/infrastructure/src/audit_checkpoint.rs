@@ -1,9 +1,8 @@
 //! Persistent per-shard verification checkpoint stores for [`crate::AuditChainMonitor`].
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    sync::{Arc, Mutex},
-};
+use std::collections::{BTreeMap, HashMap};
+#[cfg(test)]
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::Utc;
@@ -107,24 +106,28 @@ impl AuditVerifyCheckpointStore for PgAuditVerifyCheckpointStore {
 }
 
 /// Thread-safe in-memory [`AuditVerifyCheckpointStore`] enforcing monotonic checkpoint updates.
+#[cfg(test)]
 #[derive(Debug, Default, Clone)]
-pub struct InMemoryAuditVerifyCheckpointStore {
+pub(crate) struct InMemoryAuditVerifyCheckpointStore {
     inner: Arc<Mutex<HashMap<i16, ShardVerifyState>>>,
 }
 
+#[cfg(test)]
 impl InMemoryAuditVerifyCheckpointStore {
     /// Creates an empty in-memory checkpoint store.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 }
 
+#[cfg(test)]
 #[async_trait]
 impl AuditVerifyCheckpointStore for InMemoryAuditVerifyCheckpointStore {
     async fn load_all(&self) -> Result<HashMap<i16, ShardVerifyState>, DomainError> {
-        let guard = self.inner.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("audit checkpoint lock poisoned: {err}"))
-        })?;
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|err| crate::internal::lock_err("audit checkpoint", err))?;
         Ok(guard.clone())
     }
 
@@ -132,9 +135,10 @@ impl AuditVerifyCheckpointStore for InMemoryAuditVerifyCheckpointStore {
         if states.is_empty() {
             return Ok(());
         }
-        let mut guard = self.inner.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("audit checkpoint lock poisoned: {err}"))
-        })?;
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|err| crate::internal::lock_err("audit checkpoint", err))?;
         for (&shard_id, state) in states {
             let should_update = guard
                 .get(&shard_id)

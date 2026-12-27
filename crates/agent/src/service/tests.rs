@@ -22,7 +22,7 @@ use super::finalization::{
     try_parse_decision,
 };
 use super::rig_agent::{MAX_TOOL_TURNS, format_timeout, is_slow_call};
-use super::tool_loop::{execute_read_only_calls, execute_turn_tool_calls};
+use super::tool_loop::{TurnToolOutcome, execute_read_only_calls, execute_turn_tool_calls};
 use super::usage::{LlmUsageAccumulator, LlmUsageSummary, record_call_usage_metrics};
 use super::*;
 use crate::{
@@ -44,30 +44,11 @@ use std::{sync::Arc, time::Duration};
 async fn spawn_mock_http_sequence(
     responses: Vec<(u16, String)>,
 ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let handle = tokio::spawn(async move {
-        for (status, body) in responses {
-            let Ok((mut stream, _)) = listener.accept().await else {
-                break;
-            };
-            let mut buf = [0_u8; 8192];
-            let _ = stream.read(&mut buf).await;
-            let reason = match status {
-                200 => "OK",
-                404 => "Not Found",
-                500 => "Internal Server Error",
-                _ => "Status",
-            };
-            let resp = format!(
-                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = stream.write_all(resp.as_bytes()).await;
-            let _ = stream.shutdown().await;
-        }
+    let (addr, handle) = spawn_capturing_mock_server(responses).await;
+    let unit_handle = tokio::spawn(async move {
+        let _ = handle.await;
     });
-    (addr, handle)
+    (addr, unit_handle)
 }
 
 fn openai_text_response(content: &str, usage_json: Option<&str>) -> String {
@@ -1316,48 +1297,13 @@ async fn rig_agent_recovers_from_malformed_submit_refund_decision_args_on_next_t
 
 #[tokio::test]
 async fn rig_agent_sends_native_multi_turn_messages_with_alternating_roles() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server_task = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let mut buf = vec![0_u8; 16_384];
-        let mut received = Vec::new();
-        loop {
-            let n = stream.read(&mut buf).await.unwrap();
-            if n == 0 {
-                break;
-            }
-            received.extend_from_slice(&buf[..n]);
-            let text = String::from_utf8_lossy(&received);
-            if let Some(header_end) = text.find("\r\n\r\n") {
-                let headers = &text[..header_end];
-                let content_len = headers
-                    .lines()
-                    .find_map(|l| {
-                        let (k, v) = l.split_once(':')?;
-                        k.eq_ignore_ascii_case("content-length")
-                            .then(|| v.trim().parse::<usize>().ok())?
-                    })
-                    .unwrap_or(0);
-                if received.len() >= header_end + 4 + content_len {
-                    break;
-                }
-            }
-        }
-        let body = openai_tool_call_response(
-            "call-mt",
-            SubmitRefundDecisionTool::NAME,
-            r#"{"decision":{"kind":"NeedClarification","missing_fields":["reason"],"reply_text":"請問原因？"}}"#,
-            r#"{"prompt_tokens":300,"completion_tokens":20,"total_tokens":320}"#,
-        );
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let _ = stream.write_all(resp.as_bytes()).await;
-        let _ = stream.shutdown().await;
-        String::from_utf8_lossy(&received).into_owned()
-    });
+    let body = openai_tool_call_response(
+        "call-mt",
+        SubmitRefundDecisionTool::NAME,
+        r#"{"decision":{"kind":"NeedClarification","missing_fields":["reason"],"reply_text":"請問原因？"}}"#,
+        r#"{"prompt_tokens":300,"completion_tokens":20,"total_tokens":320}"#,
+    );
+    let (addr, server_task) = spawn_capturing_mock_server(vec![(200, body)]).await;
 
     let agent = RigRefundAgent::from_sidrune(
         &SecretString::from("sk-mt"),
@@ -1387,7 +1333,8 @@ async fn rig_agent_sends_native_multi_turn_messages_with_alternating_roles() {
         latest_message: "ORD-2026-001".to_owned(),
     };
     let _ = agent.analyze(input).await.unwrap();
-    let raw_req = server_task.await.unwrap();
+    let captured = server_task.await.unwrap();
+    let raw_req = &captured[0];
     let (_, body_str) = raw_req.split_once("\r\n\r\n").unwrap();
     let parsed: serde_json::Value = serde_json::from_str(body_str).unwrap();
     let msgs = parsed["messages"].as_array().unwrap();
@@ -1685,29 +1632,31 @@ async fn execute_turn_tool_calls_rejects_parallel_read_and_decision_and_duplicat
     );
 
     // Parallel lookup_order + submit_refund_decision must NOT short-circuit.
-    let (res_parallel, accepted_parallel) = execute_turn_tool_calls(
+    let TurnToolOutcome::Continue(res_parallel) = execute_turn_tool_calls(
         &lookup_tool,
         &policy_tool,
         &decision_tool,
         &[lookup_call, mk_decision("call-dec")],
     )
     .await
-    .unwrap();
-    assert!(accepted_parallel.is_none());
+    .unwrap() else {
+        panic!("expected Continue for parallel read + decision tool calls");
+    };
     let rendered_parallel = serde_json::to_string(&res_parallel).unwrap();
     assert!(rendered_parallel.contains("orders"));
     assert!(rendered_parallel.contains("same turn as read-only tools"));
 
     // Duplicate submit_refund_decision calls in one turn must be rejected.
-    let (res_dup, accepted_dup) = execute_turn_tool_calls(
+    let TurnToolOutcome::Continue(res_dup) = execute_turn_tool_calls(
         &lookup_tool,
         &policy_tool,
         &decision_tool,
         &[mk_decision("call-d1"), mk_decision("call-d2")],
     )
     .await
-    .unwrap();
-    assert!(accepted_dup.is_none());
+    .unwrap() else {
+        panic!("expected Continue for duplicate submit_refund_decision calls");
+    };
     let rendered_dup = serde_json::to_string(&res_dup).unwrap();
     assert!(rendered_dup.contains("only once per turn"));
 }

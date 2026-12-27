@@ -1,7 +1,7 @@
 //! Thread-safe recording [`WorkflowDispatcher`] for contract tests and non-Temporal dev mode.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
@@ -43,20 +43,39 @@ fn lock_dispatcher<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, DomainError
     })
 }
 
+fn push_bounded<T>(queue: &mut VecDeque<T>, item: T, max_retained: Option<usize>) {
+    if let Some(cap) = max_retained {
+        while queue.len() >= cap {
+            queue.pop_front();
+        }
+    }
+    queue.push_back(item);
+}
+
 /// Thread-safe recording dispatcher used in contract tests and when `Temporal` is disabled.
 #[derive(Debug, Default, Clone)]
 pub struct RecordingWorkflowDispatcher {
-    messages: Arc<Mutex<Vec<DispatchedLineMessage>>>,
-    decisions: Arc<Mutex<Vec<DispatchedHumanDecision>>>,
+    messages: Arc<Mutex<VecDeque<DispatchedLineMessage>>>,
+    decisions: Arc<Mutex<VecDeque<DispatchedHumanDecision>>>,
     health_error: Arc<Mutex<Option<String>>>,
     status_snapshots: Arc<Mutex<HashMap<String, WorkflowStatusSnapshot>>>,
     async_image_ingestion: Arc<AtomicBool>,
+    max_retained: Option<usize>,
 }
 
 impl RecordingWorkflowDispatcher {
-    /// Creates an empty recording dispatcher.
+    /// Creates an empty unbounded recording dispatcher (for contract tests).
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates a bounded recording dispatcher retaining at most `max_retained` recent entries
+    /// per queue (preventing unbounded memory growth in non-Temporal dev server mode).
+    pub fn with_max_retained(max_retained: usize) -> Self {
+        Self {
+            max_retained: Some(max_retained.max(1)),
+            ..Self::default()
+        }
     }
 
     /// Toggles whether `supports_async_image_ingestion` returns `true` (mimicking `Temporal`).
@@ -86,14 +105,14 @@ impl RecordingWorkflowDispatcher {
     pub fn line_messages(&self) -> Vec<DispatchedLineMessage> {
         self.messages
             .lock()
-            .map_or_else(|_| Vec::new(), |g| g.clone())
+            .map_or_else(|_| Vec::new(), |g| g.iter().cloned().collect())
     }
 
     /// Returns all recorded human decision dispatches.
     pub fn human_decisions(&self) -> Vec<DispatchedHumanDecision> {
         self.decisions
             .lock()
-            .map_or_else(|_| Vec::new(), |g| g.clone())
+            .map_or_else(|_| Vec::new(), |g| g.iter().cloned().collect())
     }
 
     fn record_line_message(
@@ -105,14 +124,19 @@ impl RecordingWorkflowDispatcher {
         reply_token: Option<&str>,
         image_message_id: Option<&str>,
     ) -> Result<String, DomainError> {
-        lock_dispatcher(&self.messages)?.push(DispatchedLineMessage {
-            workflow_id: workflow_id.to_owned(),
-            event_id: event_id.to_owned(),
-            customer_line_id: customer_line_id.to_owned(),
-            text: text.to_owned(),
-            reply_token: reply_token.map(str::to_owned),
-            image_message_id: image_message_id.map(str::to_owned),
-        });
+        let mut guard = lock_dispatcher(&self.messages)?;
+        push_bounded(
+            &mut guard,
+            DispatchedLineMessage {
+                workflow_id: workflow_id.to_owned(),
+                event_id: event_id.to_owned(),
+                customer_line_id: customer_line_id.to_owned(),
+                text: text.to_owned(),
+                reply_token: reply_token.map(str::to_owned),
+                image_message_id: image_message_id.map(str::to_owned),
+            },
+            self.max_retained,
+        );
         Ok(workflow_id.to_owned())
     }
 }
@@ -168,14 +192,19 @@ impl WorkflowDispatcher for RecordingWorkflowDispatcher {
         decision: ApprovalDecisionKind,
         note: Option<&str>,
     ) -> Result<(), DomainError> {
-        lock_dispatcher(&self.decisions)?.push(DispatchedHumanDecision {
-            workflow_id: workflow_id.to_owned(),
-            trace_id: trace_id.to_owned(),
-            task_id,
-            actor_id,
-            decision,
-            note: note.map(str::to_owned),
-        });
+        let mut guard = lock_dispatcher(&self.decisions)?;
+        push_bounded(
+            &mut guard,
+            DispatchedHumanDecision {
+                workflow_id: workflow_id.to_owned(),
+                trace_id: trace_id.to_owned(),
+                task_id,
+                actor_id,
+                decision,
+                note: note.map(str::to_owned),
+            },
+            self.max_retained,
+        );
         Ok(())
     }
 

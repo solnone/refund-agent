@@ -60,7 +60,7 @@ impl TemporalWorkflowDispatcher {
         let workflow_input = RefundWorkflowInput {
             customer_line_id: customer_line_id.to_owned(),
             trace_id: format!("line-{event_id}"),
-            timings: self.timings.clone(),
+            timings: self.timings,
             traceparent,
         };
 

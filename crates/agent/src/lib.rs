@@ -4,7 +4,6 @@
 //! clarification, and invoking read-only tools. Never performs financial writes.
 
 pub mod error;
-pub mod eval;
 pub mod guardrails;
 pub mod intent;
 mod mock_agent;

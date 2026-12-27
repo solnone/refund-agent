@@ -139,14 +139,6 @@ impl ApprovalTaskRepository for PgApprovalTaskRepository {
         row.map(model_to_domain).transpose()
     }
 
-    async fn list_pending(&self) -> Result<Vec<ApprovalTask>, DomainError> {
-        let rows = Self::pending_query().all(&self.db).await.map_err(|err| {
-            DomainError::Infrastructure(format!("approval task list failed: {err}"))
-        })?;
-
-        rows.into_iter().map(model_to_domain).collect()
-    }
-
     async fn list_pending_paginated(
         &self,
         limit: u64,

@@ -6383,7 +6383,6 @@ dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
  "migration",
- "sea-orm",
  "secrecy",
  "serde",
  "serde_json",

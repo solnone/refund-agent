@@ -134,9 +134,8 @@ pub fn case_accepts_attachment(case: &RefundCase, attachment: &CaseAttachment) -
 
 pub async fn append_audit_logged(state: &AppState, entry: NewAuditLog) {
     let action = entry.action.clone();
-    let trace_id = entry.trace_id.clone();
     if let Err(err) = state.audit_logs.append(entry).await {
-        tracing::warn!(%action, %trace_id, error = %err, "failed to append audit log entry");
+        tracing::warn!(%action, error = %err, "failed to append audit log entry");
     }
 }
 

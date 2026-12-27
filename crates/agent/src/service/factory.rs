@@ -90,7 +90,7 @@ pub fn build_refund_agent(
         Arc::clone(&orders),
         Arc::clone(&cases),
         Arc::clone(&audit_logs),
-        policy.clone(),
+        policy,
     )?;
 
     let Some(fallback_kind) = config.llm_fallback_provider else {

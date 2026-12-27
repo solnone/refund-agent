@@ -169,6 +169,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             fd = os.open(args.output, flags, 0o600)
         except FileExistsError:
             return _print_overwrite_refusal(args.output)
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(rendered)
     else:

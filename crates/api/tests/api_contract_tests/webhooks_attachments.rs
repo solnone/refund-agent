@@ -138,10 +138,7 @@ async fn line_webhook_records_follow_event_idempotently_without_dispatching_work
         assert_eq!(body["deduplicated"], 0);
     }
 
-    assert_eq!(
-        ctx.workflow_dispatcher.line_messages(),
-        [] as [api::workflow_port::DispatchedLineMessage; 0]
-    );
+    assert_eq!(ctx.workflow_dispatcher.line_messages().len(), 0);
 
     let admin_tok = login_as(&router, "admin@example.com", "Admin123!")
         .await
@@ -909,7 +906,7 @@ async fn simulator_image_upload_strips_jpeg_exif_before_storage_and_audits() {
 
     let logs = ctx
         .audit_logs
-        .list_by_entity("case_attachment", &att.id.to_string())
+        .list_by_entity_after_id("case_attachment", &att.id.to_string(), 0, 100)
         .await
         .unwrap();
     assert_eq!(logs.len(), 1);

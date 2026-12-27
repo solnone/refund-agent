@@ -63,12 +63,12 @@ const SIMULATOR_SCRIPT_TAG: &str =
 const SIMULATOR_CARD_HTML: &str = r#"<div class="card">
       <h2>Local LINE Simulator (Development Mode)</h2>
       <div class="row mb-10">
-        <input id="simUser" value="U-DEMO-CUSTOMER" placeholder="LINE User ID" />
-        <input id="simText" class="flex-1" value="不好意思，這筆訂單 ORD-2026-001 還能退款嗎？" placeholder="顧客訊息" />
+        <input id="simUser" value="U-DEMO-CUSTOMER" placeholder="LINE User ID" aria-label="模擬顧客 LINE User ID" />
+        <input id="simText" class="flex-1" value="不好意思，這筆訂單 ORD-2026-001 還能退款嗎？" placeholder="顧客訊息" aria-label="模擬顧客訊息" />
         <button id="sendSimBtn" type="button">模擬發送 LINE 訊息</button>
       </div>
       <div class="row">
-        <input id="simImageFile" type="file" accept="image/jpeg,image/png,image/webp" />
+        <input id="simImageFile" type="file" accept="image/jpeg,image/png,image/webp" aria-label="模擬上傳佐證圖片" />
         <button id="sendSimImageBtn" type="button">模擬上傳佐證圖片</button>
       </div>
     </div>"#;

@@ -103,52 +103,17 @@ impl IdempotencyStore for PgIdempotencyStore {
                 continue;
             };
 
-            if row.expires_at.with_timezone(&Utc) <= now {
-                let active = idempotency_keys::ActiveModel {
-                    scope: Set(scope.to_owned()),
-                    idempotency_key: Set(key.to_owned()),
-                    request_hash: Set(request_hash.to_owned()),
-                    status: Set(IdempotencyStatus::InProgress.as_str().to_owned()),
-                    response_status: Set(None),
-                    response_body: Set(None),
-                    lease_token: Set(Some(lease_token)),
-                    expires_at: Set(expires_at),
-                };
-                active.update(&tx).await.map_err(|err| {
-                    DomainError::Infrastructure(format!("idempotency expired reset failed: {err}"))
-                })?;
-                tx.commit().await.map_err(|err| {
-                    DomainError::Infrastructure(format!("idempotency commit failed: {err}"))
-                })?;
-                return Ok(IdempotencyBeginResult::Acquired { lease_token });
-            }
-
-            if row.request_hash != request_hash {
-                let _ = tx.rollback().await;
-                return Err(DomainError::IdempotencyPayloadMismatch {
-                    scope: scope.to_owned(),
-                    key: key.to_owned(),
-                });
-            }
-
-            let status = match IdempotencyStatus::from_str(&row.status) {
-                Ok(status) => status,
-                Err(err) => {
-                    let _ = tx.rollback().await;
-                    return Err(err);
-                }
-            };
-            let _ = tx.rollback().await;
-            return match status {
-                IdempotencyStatus::InProgress => Err(DomainError::IdempotencyInProgress {
-                    scope: scope.to_owned(),
-                    key: key.to_owned(),
-                }),
-                IdempotencyStatus::Completed => Ok(IdempotencyBeginResult::Replay {
-                    response_status: row.response_status.unwrap_or(200),
-                    response_body: row.response_body.unwrap_or(Value::Null),
-                }),
-            };
+            return handle_existing_locked_entry(
+                tx,
+                row,
+                scope,
+                key,
+                request_hash,
+                lease_token,
+                now,
+                expires_at,
+            )
+            .await;
         }
 
         Err(DomainError::IdempotencyInProgress {
@@ -266,12 +231,12 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
         request_hash: &str,
         lease_secs: i64,
     ) -> Result<IdempotencyBeginResult, DomainError> {
-        const IN_MEMORY_PRUNE_THRESHOLD: usize = 1_024;
         let now = Utc::now();
-        let mut guard = self.inner.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("idempotency mutex poisoned: {err}"))
-        })?;
-        if guard.len() >= IN_MEMORY_PRUNE_THRESHOLD {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|err| crate::internal::lock_err("idempotency mutex", err))?;
+        if guard.len() >= crate::internal::IN_MEMORY_PRUNE_THRESHOLD {
             guard.retain(|_, entry| entry.expires_at > now);
         }
         let map_key = (scope.to_owned(), key.to_owned());
@@ -321,9 +286,10 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
         response_body: Value,
         ttl_secs: i64,
     ) -> Result<(), DomainError> {
-        let mut guard = self.inner.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("idempotency mutex poisoned: {err}"))
-        })?;
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|err| crate::internal::lock_err("idempotency mutex", err))?;
         if let Some(entry) = guard.get_mut(&(scope.to_owned(), key.to_owned()))
             && entry.status == IdempotencyStatus::InProgress
             && entry.lease_token == Some(lease_token)
@@ -338,9 +304,10 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
     }
 
     async fn release(&self, scope: &str, key: &str, lease_token: Uuid) -> Result<(), DomainError> {
-        let mut guard = self.inner.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("idempotency mutex poisoned: {err}"))
-        })?;
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|err| crate::internal::lock_err("idempotency mutex", err))?;
         let map_key = (scope.to_owned(), key.to_owned());
         if guard.get(&map_key).is_some_and(|entry| {
             entry.status == IdempotencyStatus::InProgress && entry.lease_token == Some(lease_token)
@@ -355,13 +322,73 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
         now: DateTime<Utc>,
         batch_limit: u64,
     ) -> Result<u64, DomainError> {
-        let mut guard = self.inner.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("idempotency mutex poisoned: {err}"))
-        })?;
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|err| crate::internal::lock_err("idempotency mutex", err))?;
         let removed = crate::internal::purge_expired_map(&mut guard, batch_limit, |_, entry| {
             (entry.expires_at <= now).then_some(entry.expires_at)
         });
         Ok(removed)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_existing_locked_entry(
+    tx: sea_orm::DatabaseTransaction,
+    row: idempotency_keys::Model,
+    scope: &str,
+    key: &str,
+    request_hash: &str,
+    lease_token: Uuid,
+    now: DateTime<Utc>,
+    expires_at: chrono::DateTime<chrono::FixedOffset>,
+) -> Result<IdempotencyBeginResult, DomainError> {
+    if row.expires_at.with_timezone(&Utc) <= now {
+        let active = idempotency_keys::ActiveModel {
+            scope: Set(scope.to_owned()),
+            idempotency_key: Set(key.to_owned()),
+            request_hash: Set(request_hash.to_owned()),
+            status: Set(IdempotencyStatus::InProgress.as_str().to_owned()),
+            response_status: Set(None),
+            response_body: Set(None),
+            lease_token: Set(Some(lease_token)),
+            expires_at: Set(expires_at),
+        };
+        active.update(&tx).await.map_err(|err| {
+            DomainError::Infrastructure(format!("idempotency expired reset failed: {err}"))
+        })?;
+        tx.commit().await.map_err(|err| {
+            DomainError::Infrastructure(format!("idempotency commit failed: {err}"))
+        })?;
+        return Ok(IdempotencyBeginResult::Acquired { lease_token });
+    }
+
+    if row.request_hash != request_hash {
+        let _ = tx.rollback().await;
+        return Err(DomainError::IdempotencyPayloadMismatch {
+            scope: scope.to_owned(),
+            key: key.to_owned(),
+        });
+    }
+
+    let status = match IdempotencyStatus::from_str(&row.status) {
+        Ok(status) => status,
+        Err(err) => {
+            let _ = tx.rollback().await;
+            return Err(err);
+        }
+    };
+    let _ = tx.rollback().await;
+    match status {
+        IdempotencyStatus::InProgress => Err(DomainError::IdempotencyInProgress {
+            scope: scope.to_owned(),
+            key: key.to_owned(),
+        }),
+        IdempotencyStatus::Completed => Ok(IdempotencyBeginResult::Replay {
+            response_status: row.response_status.unwrap_or(200),
+            response_body: row.response_body.unwrap_or(Value::Null),
+        }),
     }
 }
 

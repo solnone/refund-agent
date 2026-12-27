@@ -78,7 +78,10 @@ fn verify_audit_batch_sharded(
             .get(&entry.shard_id)
             .map_or(GENESIS_HASH, String::as_str);
         verify_single_entry(entry, expected_prev, hmac_key)?;
-        expected_prev_by_shard.insert(entry.shard_id, entry.entry_hash.clone());
+        expected_prev_by_shard
+            .entry(entry.shard_id)
+            .and_modify(|h| h.clone_from(&entry.entry_hash))
+            .or_insert_with(|| entry.entry_hash.clone());
     }
     Ok(())
 }

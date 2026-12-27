@@ -13,28 +13,40 @@ const WEBP_VP8X_METADATA_FLAGS: u8 = 0x0C; // bit 3 = EXIF (0x08), bit 2 = XMP (
 
 /// Result of lossless image metadata sanitization.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SanitizedImage {
-    pub bytes: Vec<u8>,
-    pub metadata_stripped: bool,
+pub(crate) struct SanitizedImage {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) metadata_stripped: bool,
 }
 
 /// Losslessly strips PII-bearing metadata (EXIF/GPS, XMP, IPTC, comments, text/time chunks)
 /// from validated JPEG, PNG, and WebP containers; passes validated GIFs through intact.
-pub fn sanitize_image_metadata(
+pub(crate) fn sanitize_image_metadata(
     canonical_mime: &str,
     bytes: Vec<u8>,
 ) -> Result<SanitizedImage, DomainError> {
-    match canonical_mime {
-        "image/jpeg" => sanitize_jpeg(&bytes),
-        "image/png" => sanitize_png(&bytes),
-        "image/webp" => sanitize_webp(&bytes),
-        "image/gif" => Ok(SanitizedImage {
+    let result = match canonical_mime {
+        "image/jpeg" => sanitize_jpeg(&bytes)?,
+        "image/png" => sanitize_png(&bytes)?,
+        "image/webp" => sanitize_webp(&bytes)?,
+        "image/gif" => {
+            return Ok(SanitizedImage {
+                bytes,
+                metadata_stripped: false,
+            });
+        }
+        other => {
+            return Err(DomainError::Validation(format!(
+                "unsupported image MIME type for metadata sanitization: '{other}'"
+            )));
+        }
+    };
+    if result.metadata_stripped {
+        Ok(result)
+    } else {
+        Ok(SanitizedImage {
             bytes,
             metadata_stripped: false,
-        }),
-        other => Err(DomainError::Validation(format!(
-            "unsupported image MIME type for metadata sanitization: '{other}'"
-        ))),
+        })
     }
 }
 
@@ -127,10 +139,9 @@ fn sanitize_jpeg(bytes: &[u8]) -> Result<SanitizedImage, DomainError> {
         pos = seg_end;
     }
 
-    Ok(SanitizedImage {
-        bytes: out,
-        metadata_stripped,
-    })
+    Err(DomainError::Validation(
+        "truncated JPEG: missing scan or EOI marker".to_owned(),
+    ))
 }
 
 fn is_kept_png_chunk(chunk_type: [u8; 4]) -> bool {
@@ -439,5 +450,12 @@ mod tests {
         let out = sanitize_image_metadata("image/gif", gif.clone()).unwrap();
         assert!(!out.metadata_stripped);
         assert_eq!(out.bytes, gif);
+    }
+
+    #[test]
+    fn truncated_jpeg_without_sos_or_eoi_is_rejected() {
+        let mut jpeg = vec![0xFF, 0xD8];
+        jpeg.extend_from_slice(&jpeg_segment(0xE0, b"JFIF\0\x01\x02\0\0\x01\0\x01\0\0"));
+        assert!(sanitize_image_metadata("image/jpeg", jpeg).is_err());
     }
 }

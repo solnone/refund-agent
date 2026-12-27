@@ -546,7 +546,10 @@ async fn verify_case_and_approval(db: &DatabaseConnection, order_id: Uuid) -> Te
     let stale_update = case_repo
         .update_status_optimistic(case.id, 1, RefundCaseStatus::PendingHumanApproval, None)
         .await;
-    assert!(matches!(stale_update, Err(DomainError::Conflict(_))));
+    assert!(matches!(
+        stale_update,
+        Err(DomainError::OptimisticLockConflict(_))
+    ));
 
     let synced_case = case_repo
         .update_request_details(

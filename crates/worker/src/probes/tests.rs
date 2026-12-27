@@ -9,6 +9,30 @@ use tower::ServiceExt;
 
 use super::*;
 
+fn build_test_router(
+    ready: Arc<AtomicBool>,
+    readiness: Arc<dyn ReadinessProbe>,
+    metrics_handle: metrics_exporter_prometheus::PrometheusHandle,
+    metrics_bearer_token: Option<SecretString>,
+) -> Router {
+    build_worker_probe_router(WorkerProbeState {
+        ready,
+        readiness,
+        metrics_handle,
+        metrics_bearer_token,
+    })
+}
+
+async fn send_get(app: Router, uri: &str, bearer: Option<&str>) -> Response {
+    let mut builder = Request::builder().uri(uri);
+    if let Some(token) = bearer {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    app.oneshot(builder.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
 async fn read_json(resp: Response) -> (StatusCode, Value) {
     let status = resp.status();
     let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
@@ -19,23 +43,14 @@ async fn read_json(resp: Response) -> (StatusCode, Value) {
 #[tokio::test]
 async fn healthz_returns_ok_worker_payload() {
     let recorder = PrometheusBuilder::new().build_recorder();
-    let app = build_worker_probe_router(WorkerProbeState {
-        ready: Arc::new(AtomicBool::new(false)),
-        readiness: Arc::new(StubReadinessProbe::ok()),
-        metrics_handle: recorder.handle(),
-        metrics_bearer_token: None,
-    });
+    let app = build_test_router(
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(StubReadinessProbe::ok()),
+        recorder.handle(),
+        None,
+    );
 
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/healthz")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let (status, body) = read_json(resp).await;
+    let (status, body) = read_json(send_get(app, "/healthz", None).await).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["status"], "ok");
     assert_eq!(body["service"], "refund-worker");
@@ -45,57 +60,29 @@ async fn healthz_returns_ok_worker_payload() {
 async fn readyz_tracks_worker_flag_and_hides_internal_probe_errors() {
     let recorder = PrometheusBuilder::new().build_recorder();
     let ready = Arc::new(AtomicBool::new(false));
-    let ok_app = build_worker_probe_router(WorkerProbeState {
-        ready: Arc::clone(&ready),
-        readiness: Arc::new(StubReadinessProbe::ok()),
-        metrics_handle: recorder.handle(),
-        metrics_bearer_token: None,
-    });
+    let ok_app = build_test_router(
+        Arc::clone(&ready),
+        Arc::new(StubReadinessProbe::ok()),
+        recorder.handle(),
+        None,
+    );
 
-    let resp = ok_app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/readyz")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let (status, body) = read_json(resp).await;
+    let (status, body) = read_json(send_get(ok_app.clone(), "/readyz", None).await).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["status"], "not_ready");
 
     ready.store(true, Ordering::Release);
-    let resp = ok_app
-        .oneshot(
-            Request::builder()
-                .uri("/readyz")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let (status, body) = read_json(resp).await;
+    let (status, body) = read_json(send_get(ok_app, "/readyz", None).await).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["status"], "ready");
 
-    let failing_app = build_worker_probe_router(WorkerProbeState {
-        ready: Arc::new(AtomicBool::new(true)),
-        readiness: Arc::new(StubReadinessProbe::failing("secret-db-password@host")),
-        metrics_handle: recorder.handle(),
-        metrics_bearer_token: None,
-    });
-    let resp = failing_app
-        .oneshot(
-            Request::builder()
-                .uri("/readyz")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let (status, body) = read_json(resp).await;
+    let failing_app = build_test_router(
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(StubReadinessProbe::failing("secret-db-password@host")),
+        recorder.handle(),
+        None,
+    );
+    let (status, body) = read_json(send_get(failing_app, "/readyz", None).await).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["reason"], "backing dependencies unavailable");
     assert!(!body.to_string().contains("secret-db-password"));
@@ -132,22 +119,14 @@ async fn metrics_endpoint_renders_recorded_worker_counters() {
         .increment(1);
     });
 
-    let app = build_worker_probe_router(WorkerProbeState {
-        ready: Arc::new(AtomicBool::new(true)),
-        readiness: Arc::new(StubReadinessProbe::ok()),
-        metrics_handle: handle,
-        metrics_bearer_token: None,
-    });
+    let app = build_test_router(
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(StubReadinessProbe::ok()),
+        handle,
+        None,
+    );
 
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/metrics")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+    let resp = send_get(app, "/metrics", None).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let content_type = resp
         .headers()
@@ -167,54 +146,35 @@ async fn metrics_endpoint_renders_recorded_worker_counters() {
 #[tokio::test]
 async fn metrics_endpoint_enforces_bearer_token_when_configured() {
     let recorder = PrometheusBuilder::new().build_recorder();
-    let app = build_worker_probe_router(WorkerProbeState {
-        ready: Arc::new(AtomicBool::new(true)),
-        readiness: Arc::new(StubReadinessProbe::ok()),
-        metrics_handle: recorder.handle(),
-        metrics_bearer_token: Some(SecretString::from(
+    let app = build_test_router(
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(StubReadinessProbe::ok()),
+        recorder.handle(),
+        Some(SecretString::from(
             "worker-metrics-bearer-token-at-least-32-bytes".to_owned(),
         )),
-    });
+    );
 
-    let missing = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/metrics")
-                .body(Body::empty())
-                .unwrap(),
+    assert_eq!(
+        send_get(app.clone(), "/metrics", None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send_get(app.clone(), "/metrics", Some("wrong-token"))
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send_get(
+            app,
+            "/metrics",
+            Some("worker-metrics-bearer-token-at-least-32-bytes")
         )
         .await
-        .unwrap();
-    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
-
-    let wrong = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/metrics")
-                .header(header::AUTHORIZATION, "Bearer wrong-token")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
-
-    let valid = app
-        .oneshot(
-            Request::builder()
-                .uri("/metrics")
-                .header(
-                    header::AUTHORIZATION,
-                    "Bearer worker-metrics-bearer-token-at-least-32-bytes",
-                )
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(valid.status(), StatusCode::OK);
+        .status(),
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]
@@ -230,21 +190,15 @@ async fn readyz_returns_503_when_any_composite_dependency_fails() {
             Arc::new(StubReadinessProbe::failing("grpc unavailable")) as Arc<dyn ReadinessProbe>,
         ),
     ]);
-    let app = build_worker_probe_router(WorkerProbeState {
-        ready: Arc::new(AtomicBool::new(true)),
-        readiness: Arc::new(composite),
-        metrics_handle: recorder.handle(),
-        metrics_bearer_token: None,
-    });
+    let app = build_test_router(
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(composite),
+        recorder.handle(),
+        None,
+    );
 
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/readyz")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        send_get(app, "/readyz", None).await.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
 }

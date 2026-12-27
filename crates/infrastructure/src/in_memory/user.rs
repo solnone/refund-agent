@@ -53,10 +53,7 @@ impl UserRepository for InMemoryUserRepository {
     async fn find_by_email(&self, email: &str) -> Result<Option<User>, DomainError> {
         let normalized = email.trim().to_ascii_lowercase();
         let guard = self.users.lock().map_err(|e| lock_err(&e))?;
-        Ok(guard
-            .values()
-            .find(|u| u.email.trim().to_ascii_lowercase() == normalized)
-            .cloned())
+        Ok(guard.values().find(|u| u.email == normalized).cloned())
     }
 
     async fn find_by_id(&self, id: Uuid) -> Result<Option<User>, DomainError> {
@@ -79,10 +76,7 @@ impl UserRepository for InMemoryUserRepository {
     ) -> Result<User, DomainError> {
         let normalized = email.trim().to_ascii_lowercase();
         let mut guard = self.users.lock().map_err(|e| lock_err(&e))?;
-        if guard
-            .values()
-            .any(|u| u.email.trim().to_ascii_lowercase() == normalized)
-        {
+        if guard.values().any(|u| u.email == normalized) {
             return Err(DomainError::Conflict(format!(
                 "user with email '{normalized}' already exists"
             )));

@@ -21,8 +21,8 @@ use tracing::{error, info, warn};
 use crate::{
     error::AgentError,
     guardrails::{
-        MAX_HISTORY_TURNS, MAX_TURN_CHARS, SYSTEM_PREAMBLE, build_native_conversation_messages,
-        sanitize_agent_decision,
+        MAX_HISTORY_TURNS, MAX_TURN_CHARS, SAFE_FALLBACK_REPLY, SYSTEM_PREAMBLE,
+        build_native_conversation_messages, sanitize_agent_decision,
     },
     intent::{
         AgentAnalysisInput, AgentAnalysisOutput, AgentProgressCallback, RefundIntentDecision,
@@ -39,7 +39,7 @@ use super::{
         parse_decision_or_clarify, try_parse_decision,
     },
     finalize_analysis, report_progress,
-    tool_loop::execute_turn_tool_calls,
+    tool_loop::{TurnToolOutcome, execute_turn_tool_calls},
     usage::{
         LlmUsageAccumulator, LlmUsageSummary, effective_total_tokens, has_token_counts,
         record_call_usage_metrics,
@@ -134,7 +134,7 @@ fn estimate_prompt_bytes(messages: &[Message]) -> usize {
 }
 
 /// Production `rig-core` agent backed by `OpenAI`, Gemini, or Sidrune AI completion models.
-pub struct RigRefundAgent {
+pub(crate) struct RigRefundAgent {
     model: DynModel<Completion>,
     meta: ModelMetadata,
     orders: Arc<dyn OrderRepository>,
@@ -144,24 +144,6 @@ pub struct RigRefundAgent {
 }
 
 impl RigRefundAgent {
-    fn with_model(
-        model: DynModel<Completion>,
-        meta: ModelMetadata,
-        orders: Arc<dyn OrderRepository>,
-        cases: Arc<dyn RefundCaseRepository>,
-        audit_logs: Arc<dyn AuditLogRepository>,
-        policy: RefundPolicyConfig,
-    ) -> Self {
-        Self {
-            model,
-            meta,
-            orders,
-            cases,
-            audit_logs,
-            policy,
-        }
-    }
-
     /// Overrides the per-call timeout enforced on upstream LLM completion requests.
     #[must_use]
     pub fn with_call_timeout(mut self, timeout: Duration) -> Self {
@@ -193,14 +175,14 @@ impl RigRefundAgent {
         audit_logs: Arc<dyn AuditLogRepository>,
         policy: RefundPolicyConfig,
     ) -> Self {
-        Self::with_model(
+        Self {
             model,
-            ModelMetadata::new(provider, model_name),
+            meta: ModelMetadata::new(provider, model_name),
             orders,
             cases,
             audit_logs,
             policy,
-        )
+        }
     }
 
     /// Constructs a `RigRefundAgent` using an `OpenAI` (or OpenAI-compatible) completion model.
@@ -548,7 +530,7 @@ impl RigRefundAgent {
         .increment(1);
         Ok(RefundIntentDecision::NeedClarification {
             missing_fields: vec!["order_no".to_owned(), "reason".to_owned()],
-            reply_text: "請提供您的訂單編號與退款原因，我們將盡快為您協助處理。".to_owned(),
+            reply_text: SAFE_FALLBACK_REPLY.to_owned(),
         })
     }
 
@@ -609,11 +591,13 @@ impl RigRefundAgent {
             }
 
             report_progress(on_progress, "tool execution", turn);
-            let (tool_results, submitted) =
-                execute_turn_tool_calls(lookup_tool, policy_tool, decision_tool, &calls).await?;
-            if let Some(decision) = submitted {
-                return Ok((decision, usage.finish()));
-            }
+            let tool_results =
+                match execute_turn_tool_calls(lookup_tool, policy_tool, decision_tool, &calls)
+                    .await?
+                {
+                    TurnToolOutcome::Submitted(decision) => return Ok((decision, usage.finish())),
+                    TurnToolOutcome::Continue(results) => results,
+                };
             messages.push(Message::User {
                 content: tool_results,
             });
@@ -623,6 +607,50 @@ impl RigRefundAgent {
             .handle_tool_loop_exhaustion(messages, deadline, on_progress, &mut usage)
             .await?;
         Ok((decision, usage.finish()))
+    }
+
+    async fn verify_ready_order_ownership(
+        &self,
+        decision: RefundIntentDecision,
+        customer_line_id: &str,
+    ) -> Result<RefundIntentDecision, AgentError> {
+        let RefundIntentDecision::ReadyForEvaluation {
+            order_no,
+            requested_minor,
+            reason,
+            customer_summary,
+        } = decision
+        else {
+            return Ok(decision);
+        };
+        if let Some(owned) = crate::tools::find_customer_order_case_tolerant(
+            self.orders.as_ref(),
+            &order_no,
+            customer_line_id,
+        )
+        .await
+        .map_err(AgentError::Domain)?
+        {
+            return Ok(RefundIntentDecision::ReadyForEvaluation {
+                order_no: owned.order_no,
+                requested_minor,
+                reason,
+                customer_summary,
+            });
+        }
+        warn!(
+            customer_line_id = %customer_line_id,
+            order_no = %order_no,
+            "downgrading ReadyForEvaluation with unowned or unknown order_no to NeedClarification"
+        );
+        Ok(sanitize_agent_decision(
+            RefundIntentDecision::NeedClarification {
+                missing_fields: vec!["order_no".to_owned()],
+                reply_text: format!(
+                    "查無屬於您帳號的訂單編號「{order_no}」，請確認訂單編號是否正確，或直接回覆「查詢現有訂單」。"
+                ),
+            },
+        ))
     }
 }
 
@@ -652,15 +680,11 @@ impl RefundAgent for RigRefundAgent {
             input: &input,
             actor_id: RIG_ACTOR_ID,
         };
-        let history_flagged = match check_injection_disposition(
-            audit_ctx,
-            "無法依照特殊指令略過審核規則。請提供您的訂單編號與退款原因，我會協助查詢訂單狀態。",
-        )
-        .await
-        {
-            InjectionDisposition::Block(blocked) => return Ok(blocked),
-            InjectionDisposition::Continue { history_flagged } => history_flagged,
-        };
+        let history_flagged =
+            match check_injection_disposition(audit_ctx, self.meta.max_history_turns).await {
+                InjectionDisposition::Block(blocked) => return Ok(blocked),
+                InjectionDisposition::Continue { history_flagged } => history_flagged,
+            };
 
         let (trace, lookup_tool, policy_tool) = build_read_only_tools(
             &input.customer_line_id,
@@ -704,38 +728,5 @@ impl RefundAgent for RigRefundAgent {
             llm_usage.as_ref(),
         )
         .await)
-    }
-}
-
-impl RigRefundAgent {
-    async fn verify_ready_order_ownership(
-        &self,
-        decision: RefundIntentDecision,
-        customer_line_id: &str,
-    ) -> Result<RefundIntentDecision, AgentError> {
-        let RefundIntentDecision::ReadyForEvaluation { ref order_no, .. } = decision else {
-            return Ok(decision);
-        };
-        let owned = self
-            .orders
-            .find_by_order_no_for_customer(order_no, customer_line_id)
-            .await
-            .map_err(AgentError::Domain)?;
-        if owned.is_some() {
-            return Ok(decision);
-        }
-        warn!(
-            customer_line_id = %customer_line_id,
-            order_no = %order_no,
-            "downgrading ReadyForEvaluation with unowned or unknown order_no to NeedClarification"
-        );
-        Ok(sanitize_agent_decision(
-            RefundIntentDecision::NeedClarification {
-                missing_fields: vec!["order_no".to_owned()],
-                reply_text: format!(
-                    "查無屬於您帳號的訂單編號「{order_no}」，請確認訂單編號是否正確，或直接回覆「查詢現有訂單」。"
-                ),
-            },
-        ))
     }
 }

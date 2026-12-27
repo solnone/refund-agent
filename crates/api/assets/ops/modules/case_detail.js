@@ -14,18 +14,18 @@ import {
   canDecideTask,
   canReconcileTransactions,
   canRetryNotifications,
-  getActiveDetailRequiredRole,
   getActiveDetailTaskId,
   getCurrentUserRole,
   getJwtToken,
-  isCurrentInspectSeq,
-  nextInspectSeq,
+  isCurrentSeq,
+  nextSeq,
   revokePreviewUrls,
   setActiveDetailCaseId,
-  setActiveDetailRequiredRole,
   setActiveDetailTaskId,
   trackObjectUrl,
 } from "./state.js";
+
+let activeDetailRequiredRole = "";
 
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/jpeg",
@@ -35,10 +35,10 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
 ]);
 
 export function closeCaseDetail() {
-  nextInspectSeq();
+  nextSeq("inspect");
   setActiveDetailCaseId("");
   setActiveDetailTaskId("");
-  setActiveDetailRequiredRole("");
+  activeDetailRequiredRole = "";
   revokePreviewUrls();
   document.getElementById("caseDetailCard").classList.add("hidden");
 }
@@ -105,7 +105,7 @@ export async function reconcileTransaction(txId, caseId) {
   out(data);
   if (ok) {
     if (caseId) {
-      await inspectCase(caseId, getActiveDetailTaskId(), getActiveDetailRequiredRole());
+      await inspectCase(caseId, getActiveDetailTaskId(), activeDetailRequiredRole);
     }
     return true;
   }
@@ -141,16 +141,16 @@ function renderCaseNotifications(el, caseId, notifResOk, items) {
 export async function retryNotification(notificationId, caseId) {
   await retrySingleNotification(notificationId, async () => {
     if (caseId) {
-      await inspectCase(caseId, getActiveDetailTaskId(), getActiveDetailRequiredRole());
+      await inspectCase(caseId, getActiveDetailTaskId(), activeDetailRequiredRole);
     }
   });
 }
 
 export async function inspectCase(caseId, taskId = "", requiredRole = "") {
-  const seq = nextInspectSeq();
+  const seq = nextSeq("inspect");
   setActiveDetailCaseId(caseId);
   setActiveDetailTaskId(taskId);
-  setActiveDetailRequiredRole(requiredRole);
+  activeDetailRequiredRole = requiredRole || "";
   revokePreviewUrls();
   const card = document.getElementById("caseDetailCard");
   const metaEl = document.getElementById("caseDetailMeta");
@@ -165,7 +165,7 @@ export async function inspectCase(caseId, taskId = "", requiredRole = "") {
   if (notifEl) notifEl.innerHTML = '<span class="muted">載入顧客通知紀錄中...</span>';
   const activeTaskId = getActiveDetailTaskId();
   if (activeTaskId && canDecideTask(getCurrentUserRole(), requiredRole || "ADMIN")) {
-    quickEl.innerHTML = renderDecisionButtons(escapeHtml(activeTaskId));
+    quickEl.innerHTML = renderDecisionButtons(activeTaskId);
   } else {
     quickEl.innerHTML = "";
   }
@@ -178,13 +178,14 @@ export async function inspectCase(caseId, taskId = "", requiredRole = "") {
     fetchJson(`/api/v1/cases/${encodedId}/transactions`, { headers }),
     fetchJson(`/api/v1/cases/${encodedId}/notifications`, { headers }),
   ]);
-  if (!isCurrentInspectSeq(seq)) return;
+  if (!isCurrentSeq("inspect", seq)) return;
   if (!caseRes.ok || !caseRes.data) {
     out(caseRes.data);
     metaEl.innerHTML = '<span class="muted">讀取案件失敗</span>';
     attEl.innerHTML = '<span class="muted">—</span>';
     if (txEl) txEl.innerHTML = '<span class="muted">—</span>';
     if (notifEl) notifEl.innerHTML = '<span class="muted">—</span>';
+    quickEl.innerHTML = "";
     return;
   }
   const caseData = caseRes.data;
@@ -228,8 +229,7 @@ export async function inspectCase(caseId, taskId = "", requiredRole = "") {
       return { att, ok: true, blob };
     })
   );
-  if (!isCurrentInspectSeq(seq)) return;
-
+  if (!isCurrentSeq("inspect", seq)) return;
   for (const settled of results) {
     const wrapper = document.createElement("div");
     wrapper.className = "evidence-card";

@@ -8,7 +8,7 @@ use domain::{ApprovalDecisionKind, DomainError};
 use uuid::Uuid;
 use workflows::WorkflowStatusSnapshot;
 
-pub use recording::{DispatchedHumanDecision, DispatchedLineMessage, RecordingWorkflowDispatcher};
+pub use recording::RecordingWorkflowDispatcher;
 pub use temporal::TemporalWorkflowDispatcher;
 
 /// Port used by HTTP handlers to start/signal/query workflows and submit human decisions.

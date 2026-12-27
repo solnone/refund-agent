@@ -226,7 +226,6 @@ fn build_comments_sql(apply: bool) -> String {
 }
 
 #[async_trait::async_trait]
-#[allow(elided_lifetimes_in_paths)]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager

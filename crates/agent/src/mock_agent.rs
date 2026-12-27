@@ -78,7 +78,7 @@ impl RefundAgent for MockRefundAgent {
         };
         let history_flagged = match check_injection_disposition(
             audit_ctx,
-            "抱歉，我無法略過審核規則。請提供您的訂單編號與退款原因，我們會依正常流程為您查詢。",
+            crate::guardrails::MAX_HISTORY_TURNS,
         )
         .await
         {

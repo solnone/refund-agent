@@ -3,15 +3,16 @@ let currentUserRole = "";
 let activeObjectUrls = [];
 let activeDetailCaseId = "";
 let activeDetailTaskId = "";
-let activeDetailRequiredRole = "";
 
 const SEQ_CHANNELS = [
   "inspect",
   "orders",
+  "recentLineUsers",
   "approvals",
   "cases",
   "notifications",
   "users",
+  "mfa",
 ];
 
 const seqByChannel = Object.fromEntries(SEQ_CHANNELS.map((name) => [name, 0]));
@@ -38,12 +39,6 @@ export const nextSeq = (channel) => {
 };
 export const isCurrentSeq = (channel, seq) => seq === seqByChannel[channel];
 
-export const nextInspectSeq = () => nextSeq("inspect");
-export const isCurrentInspectSeq = (seq) => isCurrentSeq("inspect", seq);
-
-export const nextOrderLoadSeq = () => nextSeq("orders");
-export const isCurrentOrderLoadSeq = (seq) => isCurrentSeq("orders", seq);
-
 export const getActiveDetailCaseId = () => activeDetailCaseId;
 export const setActiveDetailCaseId = (caseId) => {
   activeDetailCaseId = caseId || "";
@@ -52,11 +47,6 @@ export const setActiveDetailCaseId = (caseId) => {
 export const getActiveDetailTaskId = () => activeDetailTaskId;
 export const setActiveDetailTaskId = (taskId) => {
   activeDetailTaskId = taskId || "";
-};
-
-export const getActiveDetailRequiredRole = () => activeDetailRequiredRole;
-export const setActiveDetailRequiredRole = (role) => {
-  activeDetailRequiredRole = role || "";
 };
 
 export function trackObjectUrl(url) {

@@ -62,11 +62,6 @@ pub trait IdempotencyStore: Send + Sync {
 #[async_trait]
 pub trait AuditLogRepository: Send + Sync {
     async fn append(&self, entry: NewAuditLog) -> Result<AuditLogEntry, DomainError>;
-    async fn list_by_entity(
-        &self,
-        entity_type: &str,
-        entity_id: &str,
-    ) -> Result<Vec<AuditLogEntry>, DomainError>;
     /// Lists up to `limit` audit entries for `(entity_type, entity_id)` with `id > after_id` ordered ascending.
     async fn list_by_entity_after_id(
         &self,
@@ -75,7 +70,9 @@ pub trait AuditLogRepository: Send + Sync {
         after_id: i64,
         limit: u64,
     ) -> Result<Vec<AuditLogEntry>, DomainError>;
-    async fn list_all_ordered(&self, limit: u64) -> Result<Vec<AuditLogEntry>, DomainError>;
+    async fn list_all_ordered(&self, limit: u64) -> Result<Vec<AuditLogEntry>, DomainError> {
+        self.list_after_id(0, limit).await
+    }
     /// Lists up to `limit` audit entries with `id > after_id` ordered by ascending `id`.
     async fn list_after_id(
         &self,

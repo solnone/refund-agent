@@ -86,11 +86,13 @@ impl LookupOrderTool {
             .filter(|s| !s.is_empty());
 
         let res = match trimmed {
-            Some(no) => self
-                .orders
-                .find_by_order_no_for_customer(no, &self.customer_line_id)
-                .await
-                .map(|opt| opt.into_iter().collect::<Vec<_>>()),
+            Some(no) => super::find_customer_order_case_tolerant(
+                self.orders.as_ref(),
+                no,
+                &self.customer_line_id,
+            )
+            .await
+            .map(|opt| opt.into_iter().collect::<Vec<_>>()),
             None => {
                 self.orders
                     .list_by_customer_paginated(&self.customer_line_id, 5, 0)

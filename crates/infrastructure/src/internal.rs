@@ -1,6 +1,6 @@
 //! Shared crate-internal helpers for hardened HTTP clients and rotated-secret validation.
 
-use std::{collections::HashSet, time::Duration};
+use std::{collections::HashSet, fmt::Display, time::Duration};
 
 use chrono::{DateTime, Utc};
 use domain::DomainError;
@@ -17,6 +17,14 @@ pub(crate) fn build_http_client(timeout_secs: u64) -> Result<Client, reqwest::Er
         .timeout(Duration::from_secs(timeout_secs))
         .redirect(reqwest::redirect::Policy::none())
         .build()
+}
+
+/// Default entry count threshold triggering eager pruning of expired in-memory store entries.
+pub(crate) const IN_MEMORY_PRUNE_THRESHOLD: usize = 1_024;
+
+/// Maps a poisoned `std::sync::Mutex` error into a structured infrastructure [`DomainError`].
+pub(crate) fn lock_err<E: Display>(label: &str, err: E) -> DomainError {
+    DomainError::Infrastructure(format!("{label} lock poisoned: {err}"))
 }
 
 /// Validates and trims `(kid, secret)` entries for key rotation without cloning secrets,
@@ -37,31 +45,6 @@ pub(crate) fn validate_rotated_keys<E>(
         }
     }
     Ok(())
-}
-
-/// Validates and trims `(kid, secret)` entries for key rotation, rejecting invalid or duplicate IDs.
-pub(crate) fn normalize_rotated_keys<E>(
-    primary_kid: &str,
-    previous_keys: impl IntoIterator<Item = (String, SecretString)>,
-    validate_entry: impl Fn(&str, &SecretString) -> Result<(), E>,
-    on_duplicate: impl Fn(&str) -> E,
-) -> Result<(String, Vec<(String, SecretString)>), E> {
-    let trimmed_primary = primary_kid.trim().to_owned();
-    let iter = previous_keys.into_iter();
-    let (lower, _) = iter.size_hint();
-    let mut seen = HashSet::with_capacity(lower + 1);
-    seen.insert(trimmed_primary.clone());
-
-    let mut normalized = Vec::with_capacity(lower);
-    for (kid, secret) in iter {
-        let trimmed_kid = kid.trim();
-        validate_entry(trimmed_kid, &secret)?;
-        if !seen.insert(trimmed_kid.to_owned()) {
-            return Err(on_duplicate(trimmed_kid));
-        }
-        normalized.push((trimmed_kid.to_owned(), secret));
-    }
-    Ok((trimmed_primary, normalized))
 }
 
 /// Executes a bounded PostgreSQL batch purge query taking `($1: cutoff, $2: limit)` and returns rows affected.

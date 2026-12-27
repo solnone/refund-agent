@@ -124,22 +124,6 @@ impl AuditLogRepository for PgAuditLogRepository {
         Ok(record)
     }
 
-    async fn list_by_entity(
-        &self,
-        entity_type: &str,
-        entity_id: &str,
-    ) -> Result<Vec<AuditLogEntry>, DomainError> {
-        let rows = audit_logs::Entity::find()
-            .filter(audit_logs::Column::EntityType.eq(entity_type))
-            .filter(audit_logs::Column::EntityId.eq(entity_id))
-            .order_by_asc(audit_logs::Column::Id)
-            .all(&self.db)
-            .await
-            .map_err(|err| DomainError::Infrastructure(format!("audit list failed: {err}")))?;
-
-        rows.into_iter().map(model_to_domain).collect()
-    }
-
     async fn list_by_entity_after_id(
         &self,
         entity_type: &str,
@@ -162,17 +146,6 @@ impl AuditLogRepository for PgAuditLogRepository {
         rows.into_iter().map(model_to_domain).collect()
     }
 
-    async fn list_all_ordered(&self, limit: u64) -> Result<Vec<AuditLogEntry>, DomainError> {
-        let rows = audit_logs::Entity::find()
-            .order_by_asc(audit_logs::Column::Id)
-            .limit(limit)
-            .all(&self.db)
-            .await
-            .map_err(|err| DomainError::Infrastructure(format!("audit list failed: {err}")))?;
-
-        rows.into_iter().map(model_to_domain).collect()
-    }
-
     async fn list_after_id(
         &self,
         after_id: i64,
@@ -181,7 +154,7 @@ impl AuditLogRepository for PgAuditLogRepository {
         let rows = audit_logs::Entity::find()
             .filter(audit_logs::Column::Id.gt(after_id))
             .order_by_asc(audit_logs::Column::Id)
-            .limit(limit)
+            .limit(limit.max(1))
             .all(&self.db)
             .await
             .map_err(|err| {

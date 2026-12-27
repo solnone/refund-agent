@@ -217,7 +217,16 @@ def fetch_gemini_models(
             headers={"x-goog-api-key": api_key},
             timeout=timeout,
         )
-        for item in payload.get("models", []):
+        if not isinstance(payload, dict):
+            raise RuntimeError("Gemini models API returned unexpected non-object JSON payload")
+        raw_models = payload.get("models")
+        if raw_models is None:
+            raw_models = []
+        if not isinstance(raw_models, list):
+            raise RuntimeError("Gemini models API returned non-list 'models' field")
+        for item in raw_models:
+            if not isinstance(item, dict):
+                continue
             raw_name = str(item.get("name", ""))
             model_id = raw_name.removeprefix("models/")
             if not model_id:
@@ -397,8 +406,7 @@ def _evaluate_provider(
     model_available = matched_model is not None
     unsupported_reason: str | None = None
     if (
-        check_mode
-        and name == "gemini"
+        name == "gemini"
         and matched_model is not None
         and matched_model.get("methods")
         and "generateContent" not in matched_model["methods"]
@@ -548,6 +556,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    if args.all and args.provider is not None:
+        print(
+            "Configuration error: --all and --provider cannot be used together",
+            file=sys.stderr,
+        )
+        return 1
+    if args.config_only and args.check:
+        print(
+            "Configuration error: --config-only and --check cannot be used together",
+            file=sys.stderr,
+        )
+        return 1
+    if args.timeout <= 0:
+        print(
+            "Configuration error: --timeout must be a positive integer",
+            file=sys.stderr,
+        )
+        return 1
 
     explicit_env_file = args.prod or args.env_file is not None
     env_path = DEFAULT_PROD_ENV_PATH if args.prod else (args.env_file or DEFAULT_ENV_PATH)
@@ -563,7 +589,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     targets = resolve_targets(args, config)
     results: dict[str, Any] = {}
-    has_error = args.check and not args.config_only and not targets
+    has_error = False
 
     if not args.config_only:
         results, has_error = query_targets(

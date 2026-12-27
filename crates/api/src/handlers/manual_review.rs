@@ -141,7 +141,7 @@ pub async fn resolve_manual_review_case(
 ) -> Result<Response, ApiError> {
     require_role(&actor, MANUAL_RESOLUTION_ROLES, &trace_id)?;
     let idem_key = extract_required_idempotency_key(&headers, &trace_id)?;
-    let scoped_key = format!("{case_id}:{idem_key}");
+    let scoped_key = format!("{case_id}:{}:{idem_key}", actor.sub);
 
     run_idempotent(
         state.idempotency.as_ref(),

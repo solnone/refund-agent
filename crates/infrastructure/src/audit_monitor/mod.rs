@@ -21,7 +21,7 @@ const DEFAULT_VERIFY_BATCH_SIZE: u64 = 1_000;
 
 /// Outcome of a single periodic audit chain verification cycle.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AuditMonitorCycleOutcome {
+pub(crate) enum AuditMonitorCycleOutcome {
     /// Window verified cleanly; cursor may have advanced to `last_verified_id`.
     Verified {
         checked_entries: usize,
@@ -96,12 +96,13 @@ impl AuditChainMonitor {
     }
 
     /// Returns the highest audit entry ID verified continuously so far.
-    pub const fn last_verified_id(&self) -> i64 {
+    #[cfg(test)]
+    pub(crate) const fn last_verified_id(&self) -> i64 {
         self.last_verified_id
     }
 
     /// Executes one incremental verification window and refreshes operational gauges.
-    pub async fn run_cycle(&mut self) -> AuditMonitorCycleOutcome {
+    pub(crate) async fn run_cycle(&mut self) -> AuditMonitorCycleOutcome {
         let lease = match self.acquire_cycle_lease().await {
             Ok(lease) => lease,
             Err(outcome) => return outcome,

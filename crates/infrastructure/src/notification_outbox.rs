@@ -93,6 +93,33 @@ pub struct OutboxBatchSummary {
     pub dead_lettered: usize,
 }
 
+/// Delivers a LINE text notification using `reply_token` when provided, falling back to
+/// `push_text_with_retry_key` if the reply token has expired or fails.
+pub async fn deliver_line_text(
+    notifier: &dyn LineNotifier,
+    reply_token: Option<&str>,
+    recipient_id: &str,
+    message: &str,
+    retry_key: &str,
+) -> Result<&'static str, DomainError> {
+    if let Some(token) = reply_token {
+        match notifier.reply_text(token, message).await {
+            Ok(()) => return Ok("LINE_REPLY"),
+            Err(err) => {
+                warn!(
+                    recipient_id,
+                    error = %err,
+                    "LINE reply_token expired or failed; falling back to push_text"
+                );
+            }
+        }
+    }
+    notifier
+        .push_text_with_retry_key(recipient_id, message, Some(retry_key))
+        .await?;
+    Ok("LINE_PUSH")
+}
+
 fn format_uuid_v4_from_bytes(mut bytes: [u8; 16]) -> String {
     // Set version nibble to 4 and RFC 4122 variant bits (10xx).
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
@@ -224,10 +251,15 @@ impl NotificationOutboxService {
                 .await?
                 .or(fallback)
                 .ok_or_else(|| DomainError::NotFound(format!("notification {id} not found")))?;
-            return Ok(if current.status == NotificationStatus::Sent {
-                DeliveryAttemptResult::AlreadySent(current)
-            } else {
-                DeliveryAttemptResult::Deferred(current)
+            return Ok(match current.status {
+                NotificationStatus::Sent => DeliveryAttemptResult::AlreadySent(current),
+                NotificationStatus::DeadLetter => DeliveryAttemptResult::DeadLettered {
+                    error: current.last_error.clone().unwrap_or_default(),
+                    entry: current,
+                },
+                NotificationStatus::Pending | NotificationStatus::Processing => {
+                    DeliveryAttemptResult::Deferred(current)
+                }
             });
         };
 
@@ -318,8 +350,39 @@ impl NotificationOutboxService {
         Ok(())
     }
 
+    /// Processes up to `MAX_BATCHES_PER_TICK` due batches in a single relay tick.
+    async fn run_relay_tick(&self, batch_size: usize) {
+        for _ in 0..MAX_BATCHES_PER_TICK {
+            match self.process_due_batch().await {
+                Ok(summary) => {
+                    if summary.claimed > 0 {
+                        info!(
+                            worker_id = %self.worker_id,
+                            claimed = summary.claimed,
+                            sent = summary.sent,
+                            failed_retryable = summary.failed_retryable,
+                            dead_lettered = summary.dead_lettered,
+                            "processed notification outbox batch"
+                        );
+                    }
+                    if summary.claimed < batch_size {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    warn!(
+                        worker_id = %self.worker_id,
+                        error = %err,
+                        "notification outbox relay batch failed"
+                    );
+                    break;
+                }
+            }
+        }
+    }
+
     /// Spawns a graceful background relay loop draining due notifications until `shutdown_rx` changes.
-    pub fn spawn_relay_loop(
+    pub(crate) fn spawn_relay_loop(
         self: Arc<Self>,
         mut shutdown_rx: watch::Receiver<bool>,
     ) -> tokio::task::JoinHandle<()> {
@@ -337,33 +400,7 @@ impl NotificationOutboxService {
             loop {
                 tokio::select! {
                     _ = interval.tick() => {
-                        for _ in 0..MAX_BATCHES_PER_TICK {
-                            match self.process_due_batch().await {
-                                Ok(summary) => {
-                                    if summary.claimed > 0 {
-                                        info!(
-                                            worker_id = %self.worker_id,
-                                            claimed = summary.claimed,
-                                            sent = summary.sent,
-                                            failed_retryable = summary.failed_retryable,
-                                            dead_lettered = summary.dead_lettered,
-                                            "processed notification outbox batch"
-                                        );
-                                    }
-                                    if summary.claimed < batch_size {
-                                        break;
-                                    }
-                                }
-                                Err(err) => {
-                                    warn!(
-                                        worker_id = %self.worker_id,
-                                        error = %err,
-                                        "notification outbox relay batch failed"
-                                    );
-                                    break;
-                                }
-                            }
-                        }
+                        self.run_relay_tick(batch_size).await;
                         let should_refresh = last_metrics_refresh
                             .is_none_or(|t| t.elapsed() >= METRICS_REFRESH_INTERVAL);
                         if should_refresh {
@@ -507,23 +544,15 @@ impl NotificationOutboxService {
         entry: &NotificationOutboxEntry,
         reply_token: Option<&str>,
     ) -> Result<&'static str, DomainError> {
-        if let Some(token) = reply_token {
-            match self.line_notifier.reply_text(token, &entry.message).await {
-                Ok(()) => return Ok("LINE_REPLY"),
-                Err(err) => {
-                    warn!(
-                        notification_id = %entry.id,
-                        error = %err,
-                        "LINE reply_token expired or failed; falling back to push_text"
-                    );
-                }
-            }
-        }
         let retry_key = line_retry_key_for_notification(entry.id);
-        self.line_notifier
-            .push_text_with_retry_key(&entry.recipient_id, &entry.message, Some(&retry_key))
-            .await?;
-        Ok("LINE_PUSH")
+        deliver_line_text(
+            self.line_notifier.as_ref(),
+            reply_token,
+            &entry.recipient_id,
+            &entry.message,
+            &retry_key,
+        )
+        .await
     }
 
     async fn append_delivery_audit(

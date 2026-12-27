@@ -99,7 +99,10 @@ fn timeout_reconcile_required_error(
         (status = 400, description = "Missing Idempotency-Key or invalid request", body = ErrorEnvelope),
         (status = 401, description = "Unauthorized", body = ErrorEnvelope),
         (status = 403, description = "Forbidden role or Maker-Checker violation", body = ErrorEnvelope),
+        (status = 404, description = "Case or order not found", body = ErrorEnvelope),
         (status = 409, description = "Idempotency mismatch or conflict", body = ErrorEnvelope),
+        (status = 422, description = "Gateway declined refund", body = ErrorEnvelope),
+        (status = 503, description = "Gateway temporarily unavailable", body = ErrorEnvelope),
         (status = 504, description = "Gateway timeout; reconcile before retry", body = ErrorEnvelope)
     )
 )]
@@ -199,8 +202,10 @@ async fn execute_refund_inner(
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "Reconciliation completed", body = RefundExecutionResponse),
-        (status = 403, description = "Forbidden role"),
-        (status = 404, description = "Transaction not found")
+        (status = 401, description = "Unauthorized", body = ErrorEnvelope),
+        (status = 403, description = "Forbidden role", body = ErrorEnvelope),
+        (status = 404, description = "Transaction not found", body = ErrorEnvelope),
+        (status = 409, description = "Transaction already failed or invalid transition", body = ErrorEnvelope)
     )
 )]
 pub async fn reconcile_refund(

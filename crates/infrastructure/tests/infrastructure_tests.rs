@@ -756,7 +756,7 @@ async fn in_memory_approval_and_tx_repos_enforce_state_and_uniqueness() {
         ApprovalStatus::Escalated
     );
 
-    let pending = approvals.list_pending().await.unwrap();
+    let pending = approvals.list_pending_paginated(100, 0).await.unwrap();
     assert_eq!(pending.len(), 2);
     assert_eq!(pending[0].id, t_sooner.id);
     assert_eq!(pending[1].id, t_later.id);
@@ -777,7 +777,14 @@ async fn in_memory_approval_and_tx_repos_enforce_state_and_uniqueness() {
         approvals.mark_escalated(t_sooner.id).await,
         Err(DomainError::Conflict(_))
     ));
-    assert_eq!(approvals.list_pending().await.unwrap().len(), 1);
+    assert_eq!(
+        approvals
+            .list_pending_paginated(100, 0)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 
     let txs = InMemoryRefundTransactionRepository::new();
     let tx = txs
@@ -1092,13 +1099,6 @@ async fn streaming_audit_verifier_paginates_and_detects_middle_batch_tamper() {
         async fn append(&self, entry: NewAuditLog) -> Result<AuditLogEntry, DomainError> {
             self.inner.append(entry).await
         }
-        async fn list_by_entity(
-            &self,
-            entity_type: &str,
-            entity_id: &str,
-        ) -> Result<Vec<AuditLogEntry>, DomainError> {
-            self.inner.list_by_entity(entity_type, entity_id).await
-        }
         async fn list_by_entity_after_id(
             &self,
             entity_type: &str,
@@ -1109,9 +1109,6 @@ async fn streaming_audit_verifier_paginates_and_detects_middle_batch_tamper() {
             self.inner
                 .list_by_entity_after_id(entity_type, entity_id, after_id, limit)
                 .await
-        }
-        async fn list_all_ordered(&self, limit: u64) -> Result<Vec<AuditLogEntry>, DomainError> {
-            self.inner.list_all_ordered(limit).await
         }
         async fn list_after_id(
             &self,

@@ -2,10 +2,10 @@
 
 #![allow(clippy::unwrap_used)]
 
-use agent::{
-    MockRefundAgent, build_refund_agent,
-    eval::{EvalCase, evaluate_dataset_with},
-};
+mod eval_harness;
+
+use agent::{MockRefundAgent, build_refund_agent};
+use eval_harness::{EvalCase, evaluate_dataset_with};
 use infrastructure::AppConfig;
 
 const DATASET_JSON: &str = include_str!("fixtures/eval_dataset.json");
@@ -24,7 +24,7 @@ async fn offline_mock_agent_eval_suite_meets_regression_thresholds() {
             repos.orders.clone(),
             repos.cases.clone(),
             repos.audit_logs.clone(),
-            repos.policy.clone(),
+            repos.policy,
         )
     })
     .await;
@@ -61,7 +61,7 @@ async fn live_llm_eval_suite() {
             repos.orders.clone(),
             repos.cases.clone(),
             repos.audit_logs.clone(),
-            repos.policy.clone(),
+            repos.policy,
         )
         .unwrap()
     })

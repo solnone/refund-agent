@@ -112,6 +112,27 @@ fn validate_login_input(req: &LoginRequest, trace_id: &str) -> Result<String, Ap
     Ok(normalized_email)
 }
 
+/// Verifies a plaintext password against the lazy-initialized dummy `Argon2id` hash
+/// strictly inside `spawn_blocking` so the first unknown-email login never hashes on a Tokio thread.
+async fn verify_dummy_password_guarded(
+    password: SecretString,
+    trace_id: &str,
+) -> Result<bool, ApiError> {
+    let _permit = acquire_argon2_permit(trace_id)?;
+    tokio::task::spawn_blocking(move || {
+        let dummy = dummy_password_hash();
+        PasswordService::verify_password(&password, dummy)
+    })
+    .await
+    .map_err(|err| {
+        ApiError::from(domain::DomainError::Infrastructure(format!(
+            "password verification task failed: {err}"
+        )))
+        .with_trace_id(trace_id)
+    })?
+    .map_api_err(trace_id)
+}
+
 /// Verifies a plaintext password against a stored `Argon2id` hash under the shared CPU semaphore.
 pub(crate) async fn verify_password_guarded(
     password: SecretString,
@@ -179,6 +200,15 @@ async fn verify_login_mfa(
         .await);
     };
 
+    if let Err(rate_err) = state
+        .mfa_rate_limiter
+        .check_and_record_mfa(client_ip, user.id)
+        .await
+    {
+        record_login_failure("mfa_rate_limited", client_ip, trace_id);
+        return Err(rate_err.into_mfa_api_error(trace_id));
+    }
+
     if !verify_and_consume_user_totp(state, user, code, trace_id).await? {
         return Err(reject_login_for_user(
             state,
@@ -205,9 +235,11 @@ async fn verify_login_mfa(
     request_body = LoginRequest,
     responses(
         (status = 200, description = "JWT issued", body = LoginResponse),
-        (status = 401, description = "Invalid credentials"),
-        (status = 429, description = "Too many login attempts"),
-        (status = 503, description = "Authentication rate-limiter unavailable")
+        (status = 400, description = "Invalid email or password format"),
+        (status = 401, description = "Invalid credentials or MFA code required"),
+        (status = 403, description = "Account disabled"),
+        (status = 429, description = "Too many login or MFA attempts"),
+        (status = 503, description = "Authentication busy (AUTH_BUSY) or rate-limiter unavailable")
     )
 )]
 pub async fn login(
@@ -236,9 +268,7 @@ pub async fn login(
     let Some(user) = maybe_user else {
         // Equalize Argon2id CPU work off the async executor even when the email does not exist.
         // Propagate AUTH_BUSY (503) identically for known and unknown emails to avoid enumeration.
-        let _ =
-            verify_password_guarded(password_secret, dummy_password_hash().to_owned(), &trace_id)
-                .await?;
+        let _ = verify_dummy_password_guarded(password_secret, &trace_id).await?;
         record_login_failure("invalid_credentials", &client_ip, &trace_id);
         return Err(ApiError::unauthorized("invalid email or password").with_trace_id(&trace_id));
     };

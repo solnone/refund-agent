@@ -233,6 +233,7 @@ fn enrich_approval_dto(
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "Decision recorded", body = ApprovalTaskDto),
+        (status = 400, description = "Invalid note length", body = ErrorEnvelope),
         (status = 401, description = "Unauthorized", body = ErrorEnvelope),
         (status = 403, description = "Insufficient role or Maker-Checker violation", body = ErrorEnvelope),
         (status = 404, description = "Task not found", body = ErrorEnvelope),
@@ -308,34 +309,15 @@ async fn process_approval_decision(
         .await
         .map_api_err(trace_id)?;
 
-    let updated = match state
-        .approvals
-        .record_decision(task.id, user.sub, req.decision, note.clone())
-        .await
-    {
-        Ok(saved) => saved,
-        Err(domain::DomainError::Conflict(msg)) => {
-            // Worker activity `apply_human_decision` may race ahead after Temporal accepts
-            // the update; treat matching actor + decision as idempotent success.
-            let latest = state
-                .approvals
-                .find_by_id(task.id)
-                .await
-                .map_api_err(trace_id)?;
-            match latest {
-                Some(existing)
-                    if existing.decided_by == Some(user.sub)
-                        && existing.decision == Some(req.decision) =>
-                {
-                    existing
-                }
-                _ => {
-                    return Err(ApiError::conflict(msg).with_trace_id(trace_id));
-                }
-            }
-        }
-        Err(err) => return Err(err).map_api_err(trace_id),
-    };
+    let updated = record_decision_allowing_worker_race(
+        state,
+        task.id,
+        user.sub,
+        req.decision,
+        note.clone(),
+        trace_id,
+    )
+    .await?;
 
     append_audit_logged(
         state,
@@ -358,4 +340,40 @@ async fn process_approval_decision(
     .await;
 
     Ok(ApprovalTaskDto::from(updated))
+}
+
+async fn record_decision_allowing_worker_race(
+    state: &AppState,
+    task_id: Uuid,
+    actor_id: Uuid,
+    decision: ApprovalDecisionKind,
+    note: Option<String>,
+    trace_id: &str,
+) -> Result<ApprovalTask, ApiError> {
+    match state
+        .approvals
+        .record_decision(task_id, actor_id, decision, note)
+        .await
+    {
+        Ok(saved) => Ok(saved),
+        Err(domain::DomainError::Conflict(msg)) => {
+            // Worker activity `apply_human_decision` may race ahead after Temporal accepts
+            // the update; treat matching actor + decision as idempotent success.
+            let latest = state
+                .approvals
+                .find_by_id(task_id)
+                .await
+                .map_api_err(trace_id)?;
+            match latest {
+                Some(existing)
+                    if existing.decided_by == Some(actor_id)
+                        && existing.decision == Some(decision) =>
+                {
+                    Ok(existing)
+                }
+                _ => Err(ApiError::conflict(msg).with_trace_id(trace_id)),
+            }
+        }
+        Err(err) => Err(err).map_api_err(trace_id),
+    }
 }

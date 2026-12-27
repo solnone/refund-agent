@@ -10,7 +10,7 @@ import {
   withButtonBusy,
 } from "./api.js";
 import { closeCaseDetail } from "./case_detail.js";
-import { closeModalDialog, initModalDialog } from "./dialog.js";
+import { createModalController } from "./dialog.js";
 import {
   bindPagerControls,
   createPagerState,
@@ -27,7 +27,6 @@ import {
 
 const approvalsPager = createPagerState();
 let pendingDecision = null;
-let decisionDialogInitialized = false;
 
 export function initApprovalsPagination() {
   bindPagerControls("approvals", approvalsPager, loadApprovals);
@@ -50,12 +49,14 @@ export async function loadApprovals() {
     errorText: "載入待審核任務失敗",
     emptyText: "目前無待審核任務",
     renderRows: ({ tbody, rows, role }) => {
-      if (rows.length === 0) return;
       tbody.innerHTML = rows
         .map((t) => {
-          const taskId = escapeHtml(t.id);
-          const caseId = escapeHtml(t.case_id);
-          const caseNo = escapeHtml(t.case_no || t.case_id.slice(0, 8));
+          const rawTaskId = String(t.id ?? "");
+          const rawCaseId = String(t.case_id ?? "");
+          const taskId = escapeHtml(rawTaskId);
+          const caseId = escapeHtml(rawCaseId);
+          const caseShortId = escapeHtml(rawCaseId.slice(0, 8));
+          const caseNo = escapeHtml(t.case_no || rawCaseId.slice(0, 8));
           const customer = escapeHtml(t.customer_line_id || "—");
           const reason = escapeHtml(t.reason || "—");
           const reqRole = escapeHtml(t.required_role);
@@ -63,13 +64,13 @@ export async function loadApprovals() {
           const attCount = Number(t.attachment_count ?? 0);
           const allowAct = canDecideTask(role, t.required_role);
           const actionHtml = allowAct
-            ? renderDecisionButtons(taskId)
+            ? renderDecisionButtons(rawTaskId)
             : `<span class="muted">唯讀 / 需 ${reqRole}</span>`;
           return `
       <tr>
         <td>
           <div><strong>${caseNo}</strong></div>
-          <div class="muted">${customer} · <code>${caseId.slice(0, 8)}</code></div>
+          <div class="muted">${customer} · <code>${caseShortId}</code></div>
         </td>
         <td>
           <div>${escapeHtml(formatMoney(t.requested_minor, t.currency))}</div>
@@ -84,7 +85,7 @@ export async function loadApprovals() {
           <div><span class="badge">${attCount} 張</span></div>
           <div class="mt-4"><button type="button" class="secondary" data-action="inspect" data-case-id="${caseId}" data-task-id="${taskId}" data-required-role="${reqRole}">檢視詳情</button></div>
         </td>
-        <td class="row">${actionHtml}</td>
+        <td><div class="row">${actionHtml}</div></td>
       </tr>`;
         })
         .join("");
@@ -112,63 +113,63 @@ function resetDecisionDialogState() {
   if (errorEl) errorEl.textContent = "";
 }
 
+const decisionModal = createModalController({
+  dialogId: "decisionDialog",
+  cancelBtnId: "cancelDecisionBtn",
+  onReset: resetDecisionDialogState,
+  onSetup: (dialog) => {
+    const { form, noteEl, errorEl, submitBtn } = getDecisionDialogEls();
+    if (!form || !noteEl) return;
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!pendingDecision) {
+        dialog.close("cancel");
+        return;
+      }
+      const { taskId, decision, idemKey } = pendingDecision;
+      const note = noteEl.value.trim();
+      if (note.length > 500) {
+        if (errorEl) errorEl.textContent = "決策備註不可超過 500 字元";
+        return;
+      }
+      await withButtonBusy(submitBtn, async () => {
+        const { ok, data } = await fetchJson(
+          `/api/v1/approvals/${encodeURIComponent(taskId)}/decision`,
+          {
+            method: "POST",
+            headers: authHeaders({
+              "Content-Type": "application/json",
+              "Idempotency-Key": idemKey,
+            }),
+            body: JSON.stringify({ decision, note: note || null }),
+          }
+        );
+        out(data);
+        if (ok) {
+          dialog.close("submitted");
+          if (getActiveDetailTaskId() === taskId) {
+            closeCaseDetail();
+          }
+          await loadApprovals();
+        } else if (errorEl) {
+          errorEl.textContent = "送出決策失敗，請查看下方執行結果";
+        }
+      });
+    });
+  },
+});
+
 export function closeDecisionDialog() {
-  closeModalDialog(getDecisionDialogEls().dialog, resetDecisionDialogState);
+  decisionModal.close();
 }
 
 export function initDecisionDialog() {
-  if (decisionDialogInitialized) return;
-  const { dialog, form, noteEl, errorEl, cancelBtn, submitBtn } = getDecisionDialogEls();
-  if (!dialog || !form || !noteEl) return;
-  decisionDialogInitialized = true;
-
-  initModalDialog(dialog, {
-    cancelBtn,
-    onClose: resetDecisionDialogState,
-  });
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (!pendingDecision) {
-      dialog.close("cancel");
-      return;
-    }
-    const { taskId, decision, idemKey } = pendingDecision;
-    const note = noteEl.value.trim();
-    if (note.length > 500) {
-      if (errorEl) errorEl.textContent = "決策備註不可超過 500 字元";
-      return;
-    }
-    await withButtonBusy(submitBtn, async () => {
-      const { ok, data } = await fetchJson(
-        `/api/v1/approvals/${encodeURIComponent(taskId)}/decision`,
-        {
-          method: "POST",
-          headers: authHeaders({
-            "Content-Type": "application/json",
-            "Idempotency-Key": idemKey,
-          }),
-          body: JSON.stringify({ decision, note: note || null }),
-        }
-      );
-      out(data);
-      if (ok) {
-        dialog.close("submitted");
-        if (getActiveDetailTaskId() === taskId) {
-          closeCaseDetail();
-        }
-        await loadApprovals();
-      } else if (errorEl) {
-        errorEl.textContent = "送出決策失敗，請查看下方執行結果";
-      }
-    });
-  });
+  decisionModal.init();
 }
 
 export function openDecisionDialog(taskId, decision) {
-  initDecisionDialog();
-  const { dialog, actionEl, taskEl, noteEl, errorEl } = getDecisionDialogEls();
-  if (!dialog || !noteEl) return;
+  const { actionEl, taskEl, noteEl, errorEl } = getDecisionDialogEls();
+  if (!noteEl) return;
   pendingDecision = {
     taskId,
     decision,
@@ -178,8 +179,7 @@ export function openDecisionDialog(taskId, decision) {
   if (taskEl) taskEl.textContent = taskId;
   noteEl.value = "";
   if (errorEl) errorEl.textContent = "";
-  dialog.showModal();
-  noteEl.focus();
+  decisionModal.open(noteEl);
 }
 
 export async function verifyAudit() {
@@ -188,23 +188,36 @@ export async function verifyAudit() {
   let totalChecked = 0;
   let lastCheckedId = null;
   let hasMore = false;
+  let cursorStalled = false;
 
   for (let i = 0; i < maxWindows; i += 1) {
     if (!getJwtToken()) return;
     const { ok, data } = await fetchJson(`/api/v1/audit-logs/verify?after_id=${afterId}`, {
       headers: authHeaders(),
     });
-    if (!ok || !data) {
+    if (!getJwtToken()) return;
+    if (!ok || !data || data.valid !== true) {
       out(data);
       return;
     }
     totalChecked += Number(data.checked_entries || 0);
     lastCheckedId = data.last_checked_id ?? lastCheckedId;
     hasMore = Boolean(data.has_more);
-    if (!hasMore || !data.last_checked_id || data.last_checked_id <= afterId) {
+    if (!hasMore) {
+      break;
+    }
+    if (!data.last_checked_id || data.last_checked_id <= afterId) {
+      cursorStalled = true;
       break;
     }
     afterId = data.last_checked_id;
+  }
+
+  let note = "已完成全鏈驗證。";
+  if (cursorStalled) {
+    note = "驗證游標未前進，已提前停止；請檢查稽核紀錄排序。";
+  } else if (hasMore) {
+    note = "已驗證前 20 個視窗；仍有較新紀錄未驗證，請續查。";
   }
 
   out({
@@ -212,8 +225,6 @@ export async function verifyAudit() {
     checked_entries: totalChecked,
     last_checked_id: lastCheckedId,
     has_more: hasMore,
-    note: hasMore
-      ? "已驗證前 20 個視窗；仍有較新紀錄未驗證，請續查。"
-      : "已完成全鏈驗證。",
+    note,
   });
 }

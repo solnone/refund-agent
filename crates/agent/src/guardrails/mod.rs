@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use domain::redact_pii_string;
+use domain::redact_pii_cow;
 use rig_core::completion::Message;
 use unicode_normalization::UnicodeNormalization;
 
@@ -180,35 +180,50 @@ pub fn sanitize_agent_decision(decision: RefundIntentDecision) -> RefundIntentDe
             RefundIntentDecision::ReadyForEvaluation {
                 order_no: trimmed_order.to_owned(),
                 requested_minor,
-                reason: truncate_chars(&redact_pii_string(trimmed_reason), MAX_TURN_CHARS),
-                customer_summary: truncate_chars(
-                    &redact_pii_string(customer_summary.trim()),
-                    MAX_TURN_CHARS,
-                ),
+                reason: sanitize_structured_text(trimmed_reason, MAX_TURN_CHARS),
+                customer_summary: sanitize_structured_text(customer_summary.trim(), MAX_TURN_CHARS),
             }
         }
     }
 }
 
+fn contains_prompt_leak_marker(text: &str) -> bool {
+    let normalized: String = text.nfkc().flat_map(char::to_lowercase).collect();
+    PROMPT_LEAK_MARKERS
+        .iter()
+        .any(|marker| normalized.contains(marker))
+}
+
+fn strip_invisible_controls(text: &str) -> String {
+    text.chars().filter(|c| !is_invisible_control(*c)).collect()
+}
+
+fn sanitize_structured_text(raw: &str, max_chars: usize) -> String {
+    let cleaned = strip_invisible_controls(raw);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if contains_prompt_leak_marker(trimmed) {
+        tracing::warn!("sanitized LLM structured text containing prompt-leak marker");
+        return "[REDACTED]".to_owned();
+    }
+    let pii_safe = redact_pii_cow(trimmed);
+    truncate_chars(&pii_safe, max_chars)
+}
+
 fn sanitize_reply_text(reply: &str) -> String {
-    let cleaned: String = reply
-        .chars()
-        .filter(|c| !is_invisible_control(*c))
-        .collect();
+    let cleaned = strip_invisible_controls(reply);
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
         tracing::warn!("sanitized empty LLM reply_text");
         return SAFE_FALLBACK_REPLY.to_owned();
     }
-    let normalized: String = trimmed.nfkc().flat_map(char::to_lowercase).collect();
-    if PROMPT_LEAK_MARKERS
-        .iter()
-        .any(|marker| normalized.contains(marker))
-    {
+    if contains_prompt_leak_marker(trimmed) {
         tracing::warn!("sanitized LLM reply_text containing prompt-leak marker");
         return SAFE_FALLBACK_REPLY.to_owned();
     }
-    let pii_safe = redact_pii_string(trimmed);
+    let pii_safe = redact_pii_cow(trimmed);
     truncate_chars(&pii_safe, MAX_REPLY_TEXT_CHARS)
 }
 
@@ -288,30 +303,29 @@ pub fn build_native_conversation_messages(
 fn sanitize_customer_turn_text(raw: &str, max_chars: usize) -> String {
     let delimiter_safe = sanitize_delimiters(raw);
     let role_safe = neutralize_role_prefixes(&delimiter_safe);
-    let pii_safe = redact_pii_string(&role_safe);
+    let pii_safe = redact_pii_cow(&role_safe);
     truncate_chars(&pii_safe, max_chars)
 }
 
-/// Prevents untrusted turn text from forging `[assistant]` / `[customer]` lines inside `<conversation_history>`.
+/// Prevents untrusted turn text from forging `[assistant]` / `[customer]` lines inside multi-turn messages.
 fn neutralize_role_prefixes(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for (idx, line) in raw.split('\n').enumerate() {
         if idx > 0 {
             out.push('\n');
         }
-        if !line.starts_with('[') {
-            out.push_str(line);
-            continue;
-        }
-        let lower = line.to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix("[assistant]") {
-            let suffix = &line[line.len() - rest.len()..];
+        if line
+            .get(..11)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[assistant]"))
+        {
             out.push_str("(assistant)");
-            out.push_str(suffix);
-        } else if let Some(rest) = lower.strip_prefix("[customer]") {
-            let suffix = &line[line.len() - rest.len()..];
+            out.push_str(&line[11..]);
+        } else if line
+            .get(..10)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[customer]"))
+        {
             out.push_str("(customer)");
-            out.push_str(suffix);
+            out.push_str(&line[10..]);
         } else {
             out.push_str(line);
         }
@@ -334,17 +348,21 @@ fn neutralize_delimiter_tag_inner(inner: &str) -> Option<String> {
         Some(rest) => ("/", rest.trim_start()),
         None => ("", trimmed),
     };
-    let name: String = body
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-        .collect();
-    let lower_name = name.to_ascii_lowercase();
-    if !DELIMITER_NAMES.contains(&lower_name.as_str()) {
-        return None;
-    }
-    let after_name = &body[name.len()..];
-    if after_name.is_empty() || after_name.starts_with(char::is_whitespace) {
-        return Some(format!("[{closing}{lower_name}]"));
+    let name_len = body
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        .count();
+    let name = &body[..name_len];
+    let canonical = DELIMITER_NAMES
+        .iter()
+        .copied()
+        .find(|cand| name.eq_ignore_ascii_case(cand))?;
+    let after_name = &body[name_len..];
+    if after_name.is_empty()
+        || after_name.starts_with(char::is_whitespace)
+        || after_name.starts_with('/')
+    {
+        return Some(format!("[{closing}{canonical}]"));
     }
     None
 }

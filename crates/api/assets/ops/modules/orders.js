@@ -9,11 +9,12 @@ import {
 } from "./api.js";
 import { renderEmptyRow } from "./pagination.js";
 import {
+  canCreateOrders,
   canReadAuditLogs,
   getCurrentUserRole,
   getJwtToken,
-  isCurrentOrderLoadSeq,
-  nextOrderLoadSeq,
+  isCurrentSeq,
+  nextSeq,
 } from "./state.js";
 
 function resetRecentLineUsersSelect() {
@@ -96,7 +97,9 @@ export async function loadRecentLineCustomers() {
     return;
   }
 
+  const seq = nextSeq("recentLineUsers");
   const { ok, discovered, errorData } = await fetchRecentLineCustomerMap();
+  if (!isCurrentSeq("recentLineUsers", seq)) return;
   if (!ok) {
     out(errorData);
     return;
@@ -126,16 +129,16 @@ export async function loadCustomerOrders() {
   }
   const customerLineId = document.getElementById("orderCustomerLineId").value.trim();
   if (!customerLineId) {
-    nextOrderLoadSeq();
+    nextSeq("orders");
     renderEmptyRow(tbody, 5, "請先選擇或輸入顧客 LINE ID");
     return;
   }
-  const seq = nextOrderLoadSeq();
+  const seq = nextSeq("orders");
   const { ok, data } = await fetchJson(
     `/api/v1/orders?customer_line_id=${encodeURIComponent(customerLineId)}`,
     { headers: authHeaders() }
   );
-  if (!isCurrentOrderLoadSeq(seq)) return;
+  if (!isCurrentSeq("orders", seq)) return;
   if (!ok) {
     out(data);
     renderEmptyRow(tbody, 5, "查詢訂單失敗");
@@ -193,8 +196,8 @@ export function applyOrderPreset(preset) {
 }
 
 export async function createOrder() {
-  if (!getJwtToken()) {
-    out("請先以 ADMIN 角色登入");
+  if (!getJwtToken() || !canCreateOrders(getCurrentUserRole())) {
+    out("請先以 ADMIN / SERVICE_ACCOUNT 角色登入");
     return;
   }
   const customerLineId = document.getElementById("orderCustomerLineId").value.trim();

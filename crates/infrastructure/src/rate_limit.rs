@@ -15,8 +15,6 @@ use sea_orm::{
 
 use crate::entities::rate_limit_buckets;
 
-const MAX_IN_MEMORY_BUCKETS: usize = 1_024;
-
 /// `PostgreSQL`-backed shared rate-limit store for multi-replica API deployments.
 #[derive(Clone)]
 pub struct PgRateLimitStore {
@@ -149,10 +147,11 @@ impl RateLimitStore for InMemoryRateLimitStore {
         let now = Utc::now();
         let new_expires_at = window_expiry(now, window_secs);
 
-        let mut guard = self.buckets.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("rate-limit mutex poisoned: {err}"))
-        })?;
-        if guard.len() >= MAX_IN_MEMORY_BUCKETS {
+        let mut guard = self
+            .buckets
+            .lock()
+            .map_err(|err| crate::internal::lock_err("rate-limit mutex", err))?;
+        if guard.len() >= crate::internal::IN_MEMORY_PRUNE_THRESHOLD {
             guard.retain(|_, b| b.window_expires_at > now);
         }
 
@@ -189,9 +188,10 @@ impl RateLimitStore for InMemoryRateLimitStore {
         now: DateTime<Utc>,
         batch_limit: u64,
     ) -> Result<u64, DomainError> {
-        let mut guard = self.buckets.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("rate-limit mutex poisoned: {err}"))
-        })?;
+        let mut guard = self
+            .buckets
+            .lock()
+            .map_err(|err| crate::internal::lock_err("rate-limit mutex", err))?;
         let removed = crate::internal::purge_expired_map(&mut guard, batch_limit, |_, b| {
             (b.window_expires_at <= now).then_some(b.window_expires_at)
         });

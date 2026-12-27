@@ -136,16 +136,14 @@ async fn send_line_ephemeral(
     message: &str,
     retry_key: &str,
 ) -> Result<(), ActivityError> {
-    if let Some(token) = reply_token {
-        match line_notifier.reply_text(token, message).await {
-            Ok(()) => return Ok(()),
-            Err(err) => {
-                warn!(error = %err, "LINE reply_token expired or failed; falling back to push_text");
-            }
-        }
-    }
-    line_notifier
-        .push_text_with_retry_key(customer_line_id, message, Some(retry_key))
-        .await
-        .map_err(map_domain_error)
+    infrastructure::deliver_line_text(
+        line_notifier,
+        reply_token,
+        customer_line_id,
+        message,
+        retry_key,
+    )
+    .await
+    .map(|_| ())
+    .map_err(map_domain_error)
 }

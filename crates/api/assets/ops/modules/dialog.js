@@ -26,12 +26,15 @@ export function initModalDialog(dialog, { cancelBtn = null, onClose = null } = {
   if (!("closedBy" in HTMLDialogElement.prototype)) {
     let pressedOutside = false;
     dialog.addEventListener("pointerdown", (event) => {
-      pressedOutside = isPointerOutsideDialog(event, dialog);
+      pressedOutside = event.target === dialog && isPointerOutsideDialog(event, dialog);
     });
     dialog.addEventListener("pointerup", (event) => {
-      if (pressedOutside && isPointerOutsideDialog(event, dialog)) {
+      if (pressedOutside && event.target === dialog && isPointerOutsideDialog(event, dialog)) {
         dialog.close("backdrop");
       }
+      pressedOutside = false;
+    });
+    dialog.addEventListener("pointercancel", () => {
       pressedOutside = false;
     });
   }
@@ -43,4 +46,44 @@ export function closeModalDialog(dialog, onReset) {
   } else if (typeof onReset === "function") {
     onReset();
   }
+}
+
+export function openModalDialog(dialog, focusEl = null) {
+  if (!dialog) return;
+  if (!dialog.open) {
+    dialog.showModal();
+  }
+  focusEl?.focus();
+}
+
+export function createModalController({ dialogId, cancelBtnId, onReset, onSetup }) {
+  let initialized = false;
+  const getDialog = () => document.getElementById(dialogId);
+
+  const init = () => {
+    if (initialized) return getDialog();
+    const dialog = getDialog();
+    if (!dialog) return null;
+    initialized = true;
+    initModalDialog(dialog, {
+      cancelBtn: cancelBtnId ? document.getElementById(cancelBtnId) : null,
+      onClose: onReset,
+    });
+    if (typeof onSetup === "function") {
+      onSetup(dialog);
+    }
+    return dialog;
+  };
+
+  const open = (focusEl = null) => {
+    const dialog = init();
+    openModalDialog(dialog, focusEl);
+    return dialog;
+  };
+
+  const close = () => {
+    closeModalDialog(getDialog(), onReset);
+  };
+
+  return { init, open, close, getDialog };
 }

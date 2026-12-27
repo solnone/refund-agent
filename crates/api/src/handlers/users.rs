@@ -20,7 +20,7 @@ use crate::{
     error::{ApiError, ResultExt as _},
     handlers::common::{
         ADMIN_ONLY_ROLES, ListPaginationQuery, audit_user_event_as, hash_password_blocking,
-        paginate_params, parse_optional_from_str,
+        paginate_params,
     },
     middleware::{AuthenticatedUser, TraceId, require_role},
     state::AppState,
@@ -201,10 +201,13 @@ pub async fn update_user(
     require_role(&actor, ADMIN_ONLY_ROLES, &trace_id)?;
 
     let mfa_reset = req.reset_mfa == Some(true);
-    let parsed_role = parse_optional_from_str::<UserRole>(req.role.as_deref(), "role", &trace_id)?;
-    if req.role.as_deref().is_some_and(|r| r.trim().is_empty()) {
-        return Err(ApiError::bad_request("role must not be empty").with_trace_id(&trace_id));
-    }
+    let parsed_role = match req.role.as_deref() {
+        Some(raw) if raw.trim().is_empty() => {
+            return Err(ApiError::bad_request("role must not be empty").with_trace_id(&trace_id));
+        }
+        Some(raw) => Some(raw.parse::<UserRole>().map_api_err(&trace_id)?),
+        None => None,
+    };
     if parsed_role.is_none() && req.is_active.is_none() && req.password.is_none() && !mfa_reset {
         return Err(ApiError::bad_request(
             "at least one of role, is_active, password, or reset_mfa=true must be provided",

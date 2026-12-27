@@ -22,7 +22,7 @@ const fn default_max_request_info_rounds() -> u32 {
 }
 
 /// Configurable durable workflow timers and retry bounds shared across API, Worker, and Workflows.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefundWorkflowTimings {
     /// How long to wait for customer follow-up clarification before expiring.
     pub clarification_timeout_secs: u64,
@@ -73,7 +73,7 @@ impl RefundWorkflowTimings {
 }
 
 /// Configurable business thresholds for refund eligibility and human review routing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefundPolicyConfig {
     /// Maximum number of days since order creation within which refunds are allowed.
     pub refund_window_days: i64,
@@ -227,16 +227,28 @@ fn check_hard_eligibility(
     let age = now - order.created_at;
     if age > chrono::Duration::days(config.refund_window_days) {
         let age_days = age.num_days();
-        return Ok(Some(EligibilityOutcome::Ineligible {
-            code: IneligibilityCode::RefundWindowExpired,
-            reason: format!(
+        let reason = if age_days > config.refund_window_days {
+            format!(
                 "order age of {age_days} days exceeds {}-day refund window",
                 config.refund_window_days
-            ),
+            )
+        } else {
+            format!(
+                "order age exceeds {}-day refund window",
+                config.refund_window_days
+            )
+        };
+        return Ok(Some(EligibilityOutcome::Ineligible {
+            code: IneligibilityCode::RefundWindowExpired,
+            reason,
         }));
     }
 
     Ok(None)
+}
+
+fn format_threshold(minor: i64, currency: crate::money::Currency) -> String {
+    Money::new(minor, currency).map_or_else(|_| minor.to_string(), |m| m.to_string())
 }
 
 fn evaluate_risk_triggers(
@@ -251,14 +263,16 @@ fn evaluate_risk_triggers(
     let (human_threshold, finance_threshold) = config.review_thresholds(order.currency());
 
     if requested_amount.minor() >= finance_threshold {
+        let threshold_display = format_threshold(finance_threshold, order.currency());
         triggers.push(format!(
-            "amount {requested_amount} meets high-value finance threshold ({finance_threshold})"
+            "amount {requested_amount} meets high-value finance threshold ({threshold_display})"
         ));
         risk_level = RiskLevel::Critical;
         required_role = Some(UserRole::FinanceApprover);
     } else if requested_amount.minor() >= human_threshold {
+        let threshold_display = format_threshold(human_threshold, order.currency());
         triggers.push(format!(
-            "amount {requested_amount} meets manual review threshold ({human_threshold})"
+            "amount {requested_amount} meets manual review threshold ({threshold_display})"
         ));
         risk_level = RiskLevel::High;
         required_role = Some(UserRole::RefundReviewer);

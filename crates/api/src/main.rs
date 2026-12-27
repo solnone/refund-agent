@@ -68,21 +68,8 @@ async fn run_migrate_cli(args: Vec<String>) -> anyhow::Result<()> {
             Ok(())
         }
         MigrateCliAction::Run => {
-            let config =
-                AppConfig::from_env().context("failed to load application configuration")?;
-            let _log_guard = init_telemetry(
-                config.log_format,
-                "refund-migrate",
-                &config.log_file,
-                &config.otel,
-            )
-            .context("failed to initialize migration telemetry")?;
-            let db = connect_database(&config)
-                .await
-                .context("failed to connect to PostgreSQL")?;
-            run_locked_migrations(&db)
-                .await
-                .context("failed to run SeaORM database migrations")?;
+            let (_config, _db, _log_guard) =
+                api::bootstrap::connect_and_migrate_from_env("refund-migrate").await?;
             info!("database migrations completed successfully");
             Ok(())
         }
@@ -178,11 +165,7 @@ fn spawn_api_background_tasks(
     tokio::task::JoinHandle<()>,
     Option<tokio::task::JoinHandle<()>>,
 ) {
-    let attachment_gc = infrastructure::AttachmentIngestionService::new(
-        Arc::clone(&state.attachments),
-        Arc::clone(&state.attachment_storage),
-        Arc::clone(&state.audit_logs),
-    );
+    let attachment_gc = state.attachment_ingestion_service();
     let gc_targets = BackgroundGcTargets {
         leader_lock: Arc::new(PgAdvisoryLeaderLock::new(
             db_for_gc,
@@ -265,12 +248,15 @@ async fn build_app_state(
     let workflow_dispatcher = build_workflow_dispatcher(&config).await?;
     let idempotency: Arc<dyn IdempotencyStore> = Arc::new(PgIdempotencyStore::new(db.clone()));
     let session_lock: Arc<dyn CustomerSessionLock> = Arc::new(
-        PgCustomerSessionLock::new(session_lock_db)
+        PgCustomerSessionLock::new(session_lock_db.clone())
             .with_lock_timeout_ms(config.db_pool.session_lock_timeout_ms),
     );
     let rate_limit_store: Arc<dyn RateLimitStore> = Arc::new(PgRateLimitStore::new(db.clone()));
     let db_readiness: Arc<dyn infrastructure::ReadinessProbe> =
-        Arc::new(PgReadinessProbe::single(db));
+        Arc::new(PgReadinessProbe::with_pools([
+            ("main", db),
+            ("session_lock", session_lock_db),
+        ]));
     let login_rate_limiter = LoginRateLimiter::with_default_limits(Arc::clone(&rate_limit_store));
     let mfa_rate_limiter = MfaRateLimiter::with_default_limits(Arc::clone(&rate_limit_store));
     let webhook_rate_limiter =
@@ -332,15 +318,17 @@ async fn build_workflow_dispatcher(
         );
         return Ok(Arc::new(
             TemporalWorkflowDispatcher::new(client, config.temporal_task_queue.clone())
-                .with_timings(config.workflow_timings.clone()),
+                .with_timings(config.workflow_timings),
         ));
     }
 
     if config.app_env == infrastructure::AppEnvironment::Production {
         anyhow::bail!("TEMPORAL_ENABLED must be true in production");
     }
-    info!("TEMPORAL_ENABLED=false; using RecordingWorkflowDispatcher");
-    Ok(Arc::new(RecordingWorkflowDispatcher::new()))
+    info!("TEMPORAL_ENABLED=false; using bounded RecordingWorkflowDispatcher");
+    Ok(Arc::new(RecordingWorkflowDispatcher::with_max_retained(
+        1_024,
+    )))
 }
 
 #[cfg(test)]

@@ -543,3 +543,56 @@ async fn mfa_endpoints_enforce_rate_limits_password_length_and_failure_audits() 
     assert_eq!(limited_body["error"]["code"], "RATE_LIMITED");
     assert!(limited_headers.contains_key(axum::http::header::RETRY_AFTER));
 }
+
+#[tokio::test]
+async fn login_totp_verification_enforces_mfa_rate_limiter() {
+    use api::rate_limiters::MfaRateLimiter;
+    use std::time::Duration;
+
+    let (mut ctx, _) = setup_app(false).unwrap();
+    seed_demo_data(&ctx.users, &ctx.orders).await.unwrap();
+    let router = build_router(ctx.state.clone());
+
+    let reviewer_tok = login_as(&router, "reviewer@example.com", "Reviewer123!")
+        .await
+        .unwrap();
+    let _secret = enroll_and_enable_mfa(&router, &reviewer_tok).await.unwrap();
+    // Apply a tight MFA rate limiter specifically for login TOTP verification attempts.
+    ctx.state.mfa_rate_limiter = MfaRateLimiter::new(2, Duration::from_secs(60));
+    let router = build_router(ctx.state.clone());
+
+    for bad_code in ["000000", "111111"] {
+        let (st, _, _) = send_json(
+            &router,
+            Method::POST,
+            "/api/v1/auth/login",
+            None,
+            &[],
+            Some(json!({
+                "email": "reviewer@example.com",
+                "password": "Reviewer123!",
+                "totp_code": bad_code
+            })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+    }
+
+    let (limited_st, limited_body, _) = send_json(
+        &router,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        &[],
+        Some(json!({
+            "email": "reviewer@example.com",
+            "password": "Reviewer123!",
+            "totp_code": "222222"
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(limited_st, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(limited_body["error"]["code"], "RATE_LIMITED");
+}

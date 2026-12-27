@@ -3,9 +3,9 @@
 //! Orchestrates refund lifecycle states, customer clarification signals,
 //! human-in-the-loop approval updates, SLA timers, and timeout reconciliation.
 
-pub mod activities;
-pub mod client;
-pub mod refund_workflow;
+mod activities;
+mod client;
+mod refund_workflow;
 pub mod types;
 
 pub use activities::RefundActivities;
@@ -15,8 +15,8 @@ pub use client::{
 };
 pub use refund_workflow::RefundWorkflow;
 pub use types::{
-    CustomerMessageSignal, HumanDecisionAck, HumanDecisionUpdate, NotifyOutboxMeta,
-    RefundWorkflowInput, RefundWorkflowOutput, RefundWorkflowTimings, WorkflowStatusSnapshot,
+    CustomerMessageSignal, HumanDecisionAck, HumanDecisionUpdate, RefundWorkflowInput,
+    RefundWorkflowOutput, RefundWorkflowTimings, WorkflowStatusSnapshot,
 };
 
 /// Default session key for unassigned customer refund intake workflows.

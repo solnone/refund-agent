@@ -20,11 +20,12 @@ pub use model::{
     NewNotificationOutbox, NotificationChannel, NotificationEventKind, NotificationListFilter,
     NotificationOutboxEntry, NotificationStatus, NotificationStatusCounts, Order, OrderStatus,
     RateLimitDecision, RefundCase, RefundCaseStatus, RefundTransaction, RefundTxStatus, RiskLevel,
-    User, UserRole, canonical_case_notification_dedupe_key, canonical_provider_idempotency_key,
+    User, UserRole, canonical_case_notification_dedupe_key,
+    canonical_case_round_notification_dedupe_key, canonical_provider_idempotency_key,
     extract_order_no, validate_image_attachment,
 };
 pub use money::{Currency, Money};
-pub use pii::redact_pii_string;
+pub use pii::{redact_pii_cow, redact_pii_string};
 pub use policy::{
     EligibilityOutcome, FREQUENT_REFUND_LOOKBACK_DAYS, IneligibilityCode, RefundPolicyConfig,
     RefundWorkflowTimings, evaluate_refund_eligibility, validate_human_decision,

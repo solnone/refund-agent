@@ -30,17 +30,14 @@ pub(super) async fn execute_and_reconcile_refund(
     reason: &str,
 ) -> WorkflowResult<RefundWorkflowOutput> {
     let provider_idempotency_key = canonical_provider_idempotency_key(eval.case_id);
-    let timings = ctx.state(|s| s.timings.clone());
+    let timings = ctx.state(|s| s.timings);
 
     let max_attempts = timings.max_payment_attempts.max(1);
     for attempt in 0..max_attempts {
         let is_final_attempt = attempt + 1 >= max_attempts;
         let exec_res =
-            match run_single_payment_attempt(ctx, eval, reason, &provider_idempotency_key).await {
+            match run_single_payment_attempt(ctx, eval, reason, &provider_idempotency_key).await? {
                 Ok(res) => res,
-                Err(err) if matches!(*err, ActivityExecutionError::Cancelled(_)) => {
-                    return Err((*err).into());
-                }
                 Err(err) => {
                     let failure_reason =
                         format!("refund payment activity failed after retries: {err}");
@@ -102,7 +99,7 @@ async fn run_single_payment_attempt(
     eval: &EvaluateCaseOutput,
     reason: &str,
     provider_idempotency_key: &str,
-) -> Result<ExecuteRefundActivityOutput, Box<ActivityExecutionError>> {
+) -> WorkflowResult<Result<ExecuteRefundActivityOutput, Box<ActivityExecutionError>>> {
     let exec_input = ctx.state_mut(|s| {
         s.phase = RefundCaseStatus::RefundExecuting;
         ExecuteRefundActivityInput {
@@ -117,13 +114,14 @@ async fn run_single_payment_attempt(
         }
     });
 
-    ctx.execute_activity(
-        RefundActivities::execute_refund_payment,
-        exec_input,
-        standard_activity_options(STANDARD_ACTIVITY_TIMEOUT_SECS),
+    super::non_cancelled_error(
+        ctx.execute_activity(
+            RefundActivities::execute_refund_payment,
+            exec_input,
+            standard_activity_options(STANDARD_ACTIVITY_TIMEOUT_SECS),
+        )
+        .await,
     )
-    .await
-    .map_err(Box::new)
 }
 
 async fn escalate_refund_to_manual_review(
@@ -155,16 +153,15 @@ async fn reconcile_before_manual_review(
         order_no: eval.order_no.clone(),
         traceparent: s.traceparent.clone(),
     });
-    let rec_opt = match ctx
-        .execute_activity(
+    let rec_opt = match super::non_cancelled_error(
+        ctx.execute_activity(
             RefundActivities::reconcile_case_payment_on_exhaustion,
             rec_input,
             standard_activity_options(STANDARD_ACTIVITY_TIMEOUT_SECS),
         )
-        .await
-    {
+        .await,
+    )? {
         Ok(res) => res,
-        Err(err @ ActivityExecutionError::Cancelled(_)) => return Err(err.into()),
         Err(err) => {
             warn_non_replay_activity_error(
                 ctx,
@@ -262,16 +259,15 @@ async fn reconcile_after_timeout(
     ctx.timer(Duration::from_secs(timings.reconcile_backoff_secs.max(1)))
         .await;
 
-    let rec = match ctx
-        .execute_activity(
+    let rec = match super::non_cancelled_error(
+        ctx.execute_activity(
             RefundActivities::reconcile_refund_payment,
             rec_input,
             standard_activity_options(STANDARD_ACTIVITY_TIMEOUT_SECS),
         )
-        .await
-    {
+        .await,
+    )? {
         Ok(res) => res,
-        Err(err @ ActivityExecutionError::Cancelled(_)) => return Err(err.into()),
         Err(err) => {
             let reason = format!("refund reconciliation activity failed after retries: {err}");
             let msg =

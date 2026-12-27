@@ -66,28 +66,22 @@ fn assert_ops_common_hardening_and_order_ui(html: &str) {
     assert!(!html.contains("Admin123!"));
 }
 
-async fn fetch_ops_html(router: &Router) -> TestResult<String> {
+async fn fetch_text(router: &Router, uri: &str) -> TestResult<String> {
     let resp = router
         .clone()
-        .oneshot(Request::builder().uri("/ops").body(Body::empty())?)
+        .oneshot(Request::builder().uri(uri).body(Body::empty())?)
         .await?;
     assert_eq!(resp.status(), StatusCode::OK);
     let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await?;
     Ok(String::from_utf8(bytes.to_vec())?)
 }
 
+async fn fetch_ops_html(router: &Router) -> TestResult<String> {
+    fetch_text(router, "/ops").await
+}
+
 async fn assert_ops_module_assets(router: &Router) -> TestResult<()> {
-    let ops_js_resp = router
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/ops/assets/ops.js")
-                .body(Body::empty())?,
-        )
-        .await?;
-    assert_eq!(ops_js_resp.status(), StatusCode::OK);
-    let ops_js_bytes = axum::body::to_bytes(ops_js_resp.into_body(), usize::MAX).await?;
-    let ops_js = String::from_utf8(ops_js_bytes.to_vec())?;
+    let ops_js = fetch_text(router, "/ops/assets/ops.js").await?;
     assert!(
         !ops_js.contains("prompt("),
         "ops.js must not use plaintext prompt()"
@@ -95,6 +89,8 @@ async fn assert_ops_module_assets(router: &Router) -> TestResult<()> {
     for module in [
         "state.js",
         "api.js",
+        "dialog.js",
+        "mfa.js",
         "pagination.js",
         "notifications.js",
         "case_detail.js",
@@ -117,17 +113,7 @@ async fn assert_ops_module_assets(router: &Router) -> TestResult<()> {
     )
     .await?;
 
-    let detail_js_resp = router
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/ops/assets/modules/case_detail.js")
-                .body(Body::empty())?,
-        )
-        .await?;
-    assert_eq!(detail_js_resp.status(), StatusCode::OK);
-    let detail_js_bytes = axum::body::to_bytes(detail_js_resp.into_body(), usize::MAX).await?;
-    let detail_js = String::from_utf8(detail_js_bytes.to_vec())?;
+    let detail_js = fetch_text(router, "/ops/assets/modules/case_detail.js").await?;
     assert!(detail_js.contains("reconcile-tx"));
     assert!(detail_js.contains("/api/v1/internal/refunds/"));
     Ok(())
@@ -887,6 +873,7 @@ async fn audit_logs_actions_filter_supports_order_and_cursor_pagination() {
     for bad_url in [
         "/api/v1/audit-logs?actions=LINE_MESSAGE_RECEIVED&order=sideways",
         "/api/v1/audit-logs?actions=LINE_MESSAGE_RECEIVED&before_id=0",
+        "/api/v1/audit-logs?actions=LINE_MESSAGE_RECEIVED&entity_type=user&entity_id=1",
         "/api/v1/audit-logs?order=desc",
         "/api/v1/audit-logs?before_id=5",
     ] {

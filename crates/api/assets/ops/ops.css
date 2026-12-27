@@ -222,10 +222,15 @@ th, td {
   font-size: 13px;
 }
 
-.detail-item {
+.detail-item,
+.evidence-card,
+.order-create-box {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 8px;
+}
+
+.detail-item {
   padding: 10px;
 }
 
@@ -237,9 +242,6 @@ th, td {
 }
 
 .evidence-card {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
   padding: 10px;
   display: grid;
   gap: 6px;
@@ -254,9 +256,6 @@ th, td {
 }
 
 .order-create-box {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
   padding: 12px;
   margin: 12px 0;
 }

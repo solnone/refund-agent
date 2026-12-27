@@ -14,7 +14,7 @@ const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Builds bounded `SeaORM` connection options for the given pool sizing.
-pub fn build_connect_options(
+fn build_connect_options(
     database_url: &str,
     max_connections: u32,
     min_connections: u32,

@@ -111,10 +111,12 @@ impl CheckRefundPolicyTool {
         order_no: &str,
         requested_minor: Option<i64>,
     ) -> Result<(PolicyPreviewOutput, serde_json::Value), DomainError> {
-        let maybe_order = self
-            .orders
-            .find_by_order_no_for_customer(order_no, &self.customer_line_id)
-            .await?;
+        let maybe_order = super::find_customer_order_case_tolerant(
+            self.orders.as_ref(),
+            order_no,
+            &self.customer_line_id,
+        )
+        .await?;
 
         let Some(order) = maybe_order else {
             return Ok((

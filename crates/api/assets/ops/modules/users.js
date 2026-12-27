@@ -1,5 +1,5 @@
 import { authHeaders, escapeHtml, fetchJson, out, withButtonBusy } from "./api.js";
-import { closeModalDialog, initModalDialog } from "./dialog.js";
+import { createModalController } from "./dialog.js";
 import {
   bindPagerControls,
   createPagerState,
@@ -37,7 +37,6 @@ export async function loadUsers() {
     errorText: "載入帳號失敗",
     emptyText: "目前無帳號",
     renderRows: ({ tbody, rows }) => {
-      if (rows.length === 0) return;
       tbody.innerHTML = rows
         .map((u) => {
           const id = escapeHtml(u.id);
@@ -59,21 +58,21 @@ export async function loadUsers() {
           return `
       <tr>
         <td><strong>${escapeHtml(u.email)}</strong></td>
-        <td class="row">
+        <td><div class="row">
           <select data-user-role-select="${id}" aria-label="變更 ${escapeHtml(u.email)} 角色">${options}</select>
           <button type="button" class="secondary" data-action="update-user-role" data-user-id="${id}">儲存角色</button>
-        </td>
+        </div></td>
         <td>${statusBadge}</td>
         <td>${mfaBadge}</td>
         <td>
           <div class="muted">${escapeHtml(u.created_at)}</div>
           <div class="muted">${escapeHtml(u.updated_at)}</div>
         </td>
-        <td class="row">
+        <td><div class="row">
           <button type="button" class="${toggleCls}" data-action="toggle-user-active" data-user-id="${id}" data-next-active="${u.is_active ? "false" : "true"}">${toggleLabel}</button>
           <button type="button" class="info" data-action="reset-user-password" data-user-id="${id}" data-user-email="${escapeHtml(u.email)}">重設密碼</button>
           ${resetMfaBtn}
-        </td>
+        </div></td>
       </tr>`;
         })
         .join("");
@@ -133,7 +132,6 @@ export async function patchUser(userId, payload) {
 }
 
 let pendingResetUserId = "";
-let resetDialogInitialized = false;
 
 function getResetPasswordElements() {
   return {
@@ -154,56 +152,55 @@ function clearResetPasswordDialogState() {
   if (errorEl) errorEl.textContent = "";
 }
 
-export function initResetPasswordDialog() {
-  if (resetDialogInitialized) return;
-  const { dialog, form, inputEl, errorEl, cancelBtn, submitBtn } = getResetPasswordElements();
-  if (!dialog || !form || !inputEl) return;
-  resetDialogInitialized = true;
-
-  initModalDialog(dialog, {
-    cancelBtn,
-    onClose: clearResetPasswordDialogState,
-  });
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const userId = pendingResetUserId;
-    const password = inputEl.value;
-    if (!userId) {
-      dialog.close("cancel");
-      return;
-    }
-    if (!isValidOperatorPassword(password)) {
-      if (errorEl) {
-        errorEl.textContent = "密碼須為 12–128 個非空白字元";
+const resetPasswordModal = createModalController({
+  dialogId: "resetPasswordDialog",
+  cancelBtnId: "cancelResetPasswordBtn",
+  onReset: clearResetPasswordDialogState,
+  onSetup: (dialog) => {
+    const { form, inputEl, errorEl, submitBtn } = getResetPasswordElements();
+    if (!form || !inputEl) return;
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const userId = pendingResetUserId;
+      const password = inputEl.value;
+      if (!userId) {
+        dialog.close("cancel");
+        return;
       }
-      inputEl.focus();
-      return;
-    }
-    if (errorEl) errorEl.textContent = "";
-    await withButtonBusy(submitBtn, async () => {
-      const ok = await patchUser(userId, { password });
-      if (ok) {
-        dialog.close("submitted");
-      } else if (errorEl) {
-        errorEl.textContent = "重設密碼失敗，請查看下方執行結果";
+      if (!isValidOperatorPassword(password)) {
+        if (errorEl) {
+          errorEl.textContent = "密碼須為 12–128 個非空白字元";
+        }
+        inputEl.focus();
+        return;
       }
+      if (errorEl) errorEl.textContent = "";
+      await withButtonBusy(submitBtn, async () => {
+        const ok = await patchUser(userId, { password });
+        if (ok) {
+          dialog.close("submitted");
+        } else if (errorEl) {
+          errorEl.textContent = "重設密碼失敗，請查看下方執行結果";
+        }
+      });
     });
-  });
+  },
+});
+
+export function initResetPasswordDialog() {
+  resetPasswordModal.init();
 }
 
 export function closeResetPasswordDialog() {
-  closeModalDialog(getResetPasswordElements().dialog, clearResetPasswordDialogState);
+  resetPasswordModal.close();
 }
 
 export function openResetPasswordDialog(userId, email) {
-  initResetPasswordDialog();
-  const { dialog, emailEl, inputEl, errorEl } = getResetPasswordElements();
-  if (!dialog || !inputEl) return;
+  const { emailEl, inputEl, errorEl } = getResetPasswordElements();
+  if (!inputEl) return;
   pendingResetUserId = userId;
   if (emailEl) emailEl.textContent = email || userId;
   inputEl.value = "";
   if (errorEl) errorEl.textContent = "";
-  dialog.showModal();
-  inputEl.focus();
+  resetPasswordModal.open(inputEl);
 }

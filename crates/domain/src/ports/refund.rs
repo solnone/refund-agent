@@ -94,7 +94,6 @@ pub trait ApprovalTaskRepository: Send + Sync {
         &self,
         case_id: Uuid,
     ) -> Result<Option<ApprovalTask>, DomainError>;
-    async fn list_pending(&self) -> Result<Vec<ApprovalTask>, DomainError>;
     /// Lists open approval tasks ordered by SLA deadline ascending with offset pagination.
     async fn list_pending_paginated(
         &self,

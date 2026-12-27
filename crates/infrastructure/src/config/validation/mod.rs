@@ -223,33 +223,44 @@ impl AppConfig {
         Ok(())
     }
 
+    pub(crate) fn s3_storage_config(&self) -> Result<crate::storage::S3StorageConfig, ConfigError> {
+        let endpoint_url = self
+            .attachment_s3_endpoint
+            .clone()
+            .ok_or(ConfigError::MissingEnv("ATTACHMENT_S3_ENDPOINT"))?;
+        let bucket = self
+            .attachment_s3_bucket
+            .clone()
+            .ok_or(ConfigError::MissingEnv("ATTACHMENT_S3_BUCKET"))?;
+        let access_key_id = self
+            .attachment_s3_access_key_id
+            .clone()
+            .ok_or(ConfigError::MissingEnv("ATTACHMENT_S3_ACCESS_KEY_ID"))?;
+        let secret_access_key = self
+            .attachment_s3_secret_access_key
+            .clone()
+            .ok_or(ConfigError::MissingEnv("ATTACHMENT_S3_SECRET_ACCESS_KEY"))?;
+        Ok(crate::storage::S3StorageConfig {
+            endpoint_url,
+            bucket,
+            region: self.attachment_s3_region.clone(),
+            access_key_id,
+            secret_access_key,
+        })
+    }
+
     fn validate_attachment_storage(&self) -> Result<(), ConfigError> {
         if self.attachment_storage_provider != AttachmentStorageKind::S3 {
             return Ok(());
         }
-        let endpoint = self
-            .attachment_s3_endpoint
-            .as_deref()
-            .ok_or(ConfigError::MissingEnv("ATTACHMENT_S3_ENDPOINT"))?;
-        let bucket = self
-            .attachment_s3_bucket
-            .as_deref()
-            .ok_or(ConfigError::MissingEnv("ATTACHMENT_S3_BUCKET"))?;
-        let access_key = self
-            .attachment_s3_access_key_id
-            .as_ref()
-            .ok_or(ConfigError::MissingEnv("ATTACHMENT_S3_ACCESS_KEY_ID"))?;
-        let secret_key = self
-            .attachment_s3_secret_access_key
-            .as_ref()
-            .ok_or(ConfigError::MissingEnv("ATTACHMENT_S3_SECRET_ACCESS_KEY"))?;
-        self.validate_service_url("ATTACHMENT_S3_ENDPOINT", Some(endpoint))?;
+        let s3 = self.s3_storage_config()?;
+        self.validate_service_url("ATTACHMENT_S3_ENDPOINT", Some(&s3.endpoint_url))?;
         crate::storage::validate_s3_config_fields(
-            endpoint,
-            bucket,
-            &self.attachment_s3_region,
-            access_key,
-            secret_key,
+            &s3.endpoint_url,
+            &s3.bucket,
+            &s3.region,
+            &s3.access_key_id,
+            &s3.secret_access_key,
         )?;
         Ok(())
     }

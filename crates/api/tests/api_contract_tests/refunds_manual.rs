@@ -1065,7 +1065,7 @@ async fn admin_refund_execution_enforces_maker_checker_and_records_human_actor()
 
     let logs = ctx
         .audit_logs
-        .list_by_entity("refund_case", &other_case.id.to_string())
+        .list_by_entity_after_id("refund_case", &other_case.id.to_string(), 0, 100)
         .await
         .unwrap();
     let exec_log = logs
@@ -1181,4 +1181,68 @@ async fn finance_approver_can_reconcile_but_cannot_execute_and_reconcile_uses_or
     assert_eq!(body2["status"], "SUCCEEDED");
     assert_eq!(body2["order_status"], "PARTIALLY_REFUNDED");
     assert_eq!(body2["reconciliation_outcome"], "ALREADY_SUCCEEDED");
+}
+
+#[tokio::test]
+async fn manual_resolution_idempotency_is_isolated_by_actor() {
+    let (ctx, router) = setup_app(false).unwrap();
+    seed_demo_data(&ctx.users, &ctx.orders).await.unwrap();
+    let finance_tok = login_as(&router, "finance@example.com", "Finance123!")
+        .await
+        .unwrap();
+    let admin_tok = login_as(&router, "admin@example.com", "Admin123!")
+        .await
+        .unwrap();
+    let admin_user = ctx
+        .users
+        .find_by_email("admin@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    let case = ctx
+        .cases
+        .create(CreateRefundCase {
+            case_no: "CASE-MR-ISO-1".to_owned(),
+            order_id: None,
+            workflow_id: "wf-mr-iso-1".to_owned(),
+            customer_line_id: "U-MR-ISO".to_owned(),
+            requested_amount: Some(Money::new(1_000, Currency::Twd).unwrap()),
+            reason: Some("manual iso test".to_owned()),
+            status: RefundCaseStatus::FailedManualReview,
+            risk_level: RiskLevel::High,
+            initiator_user_id: Some(admin_user.id),
+        })
+        .await
+        .unwrap();
+
+    let payload = json!({
+        "resolution": "CLOSE_REJECTED",
+        "manual_reference": "MR-ISO-001",
+        "note": "closed manually"
+    });
+    let (st1, _, _) = send_json(
+        &router,
+        Method::POST,
+        &format!("/api/v1/cases/{}/manual-resolution", case.id),
+        Some(&finance_tok),
+        &[("idempotency-key", "shared-mr-key")],
+        Some(payload.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(st1, StatusCode::OK);
+
+    // Initiator replaying the exact same Idempotency-Key must NOT bypass Maker-Checker.
+    let (st2, body2, _) = send_json(
+        &router,
+        Method::POST,
+        &format!("/api/v1/cases/{}/manual-resolution", case.id),
+        Some(&admin_tok),
+        &[("idempotency-key", "shared-mr-key")],
+        Some(payload),
+    )
+    .await
+    .unwrap();
+    assert_eq!(st2, StatusCode::FORBIDDEN);
+    assert_eq!(body2["error"]["code"], "FORBIDDEN");
 }

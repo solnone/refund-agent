@@ -48,7 +48,7 @@ pub(crate) fn build_read_only_tools(
         customer_line_id.to_owned(),
         Arc::clone(orders),
         Arc::clone(cases),
-        policy.clone(),
+        *policy,
         Arc::clone(&trace),
     );
     (trace, lookup_tool, policy_tool)
@@ -69,8 +69,11 @@ pub(crate) async fn audit_and_build_output(
 
 pub(crate) async fn check_injection_disposition(
     ctx: AnalysisAuditContext<'_>,
-    reply_text: &str,
+    max_history_turns: usize,
 ) -> InjectionDisposition {
+    const INJECTION_BLOCK_REPLY: &str =
+        "無法依照特殊指令略過審核規則。請提供您的訂單編號與退款原因，我會協助查詢訂單狀態。";
+
     if detect_prompt_injection(&ctx.input.latest_message) {
         metrics::counter!("llm_prompt_injection_blocked_total").increment(1);
         append_agent_audit(
@@ -84,14 +87,17 @@ pub(crate) async fn check_injection_disposition(
 
         let decision = RefundIntentDecision::NeedClarification {
             missing_fields: vec!["order_no".to_owned(), "reason".to_owned()],
-            reply_text: reply_text.to_owned(),
+            reply_text: INJECTION_BLOCK_REPLY.to_owned(),
         };
         return InjectionDisposition::Block(audit_and_build_output(ctx, decision, true).await);
     }
 
-    let unsafe_history_turns = ctx
+    let start = ctx
         .input
         .history
+        .len()
+        .saturating_sub(max_history_turns.max(1));
+    let unsafe_history_turns = ctx.input.history[start..]
         .iter()
         .filter(|turn| turn.role == TurnRole::Customer && detect_prompt_injection(&turn.text))
         .count();
@@ -160,9 +166,8 @@ async fn record_analysis_audit(
 }
 
 fn drain_trace(trace: &ToolTraceRecorder) -> Vec<ToolCallAuditRecord> {
-    trace
-        .lock()
-        .map_or_else(|_| Vec::new(), |mut guard| std::mem::take(&mut *guard))
+    let mut guard = crate::tools::lock_trace(trace);
+    std::mem::take(&mut *guard)
 }
 
 async fn append_agent_audit(

@@ -13,8 +13,6 @@ use uuid::Uuid;
 
 use crate::entities::revoked_tokens;
 
-const IN_MEMORY_PRUNE_THRESHOLD: usize = 1_024;
-
 /// `PostgreSQL`-backed JWT revocation store shared across all API replicas.
 #[derive(Clone)]
 pub struct PgTokenRevocationStore {
@@ -96,10 +94,11 @@ impl InMemoryTokenRevocationStore {
 impl TokenRevocationStore for InMemoryTokenRevocationStore {
     async fn revoke(&self, jti: Uuid, expires_at: DateTime<Utc>) -> Result<(), DomainError> {
         let now = Utc::now();
-        let mut guard = self.entries.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("token revocation lock poisoned: {err}"))
-        })?;
-        if guard.len() >= IN_MEMORY_PRUNE_THRESHOLD {
+        let mut guard = self
+            .entries
+            .lock()
+            .map_err(|err| crate::internal::lock_err("token revocation", err))?;
+        if guard.len() >= crate::internal::IN_MEMORY_PRUNE_THRESHOLD {
             guard.retain(|_, exp| *exp > now);
         }
         guard
@@ -115,9 +114,10 @@ impl TokenRevocationStore for InMemoryTokenRevocationStore {
 
     async fn is_revoked(&self, jti: Uuid) -> Result<bool, DomainError> {
         let now = Utc::now();
-        let guard = self.entries.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("token revocation lock poisoned: {err}"))
-        })?;
+        let guard = self
+            .entries
+            .lock()
+            .map_err(|err| crate::internal::lock_err("token revocation", err))?;
         Ok(guard.get(&jti).is_some_and(|exp| *exp > now))
     }
 
@@ -126,9 +126,10 @@ impl TokenRevocationStore for InMemoryTokenRevocationStore {
         now: DateTime<Utc>,
         batch_limit: u64,
     ) -> Result<u64, DomainError> {
-        let mut guard = self.entries.lock().map_err(|err| {
-            DomainError::Infrastructure(format!("token revocation lock poisoned: {err}"))
-        })?;
+        let mut guard = self
+            .entries
+            .lock()
+            .map_err(|err| crate::internal::lock_err("token revocation", err))?;
         let removed = crate::internal::purge_expired_map(&mut guard, batch_limit, |_, exp| {
             (*exp <= now).then_some(*exp)
         });

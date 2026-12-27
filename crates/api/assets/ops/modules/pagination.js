@@ -8,6 +8,7 @@ export function createPagerState(initialPageSize = DEFAULT_PAGE_SIZE) {
     page: 0,
     pageSize: initialPageSize,
     hasNext: false,
+    loading: false,
   };
 }
 
@@ -41,18 +42,15 @@ function slicePageResult(items, pager) {
   const list = Array.isArray(items) ? items : [];
   const hasNext = list.length > pager.pageSize;
   pager.hasNext = hasNext;
-  return {
-    rows: hasNext ? list.slice(0, pager.pageSize) : list,
-    hasNext,
-  };
+  return hasNext ? list.slice(0, pager.pageSize) : list;
 }
 
 function updatePagerControls(prefix, pager, rowCount) {
   const prevBtn = document.getElementById(`${prefix}PrevBtn`);
   const nextBtn = document.getElementById(`${prefix}NextBtn`);
   const infoEl = document.getElementById(`${prefix}PageInfo`);
-  if (prevBtn) prevBtn.disabled = pager.page <= 0;
-  if (nextBtn) nextBtn.disabled = !pager.hasNext;
+  if (prevBtn) prevBtn.disabled = pager.loading || pager.page <= 0;
+  if (nextBtn) nextBtn.disabled = pager.loading || !pager.hasNext;
   if (infoEl) {
     if (rowCount === 0) {
       infoEl.textContent = `第 ${pager.page + 1} 頁 · 0 筆`;
@@ -64,19 +62,20 @@ function updatePagerControls(prefix, pager, rowCount) {
   }
 }
 
-export function bindPagerControls(prefix, pager, loader) {
+export function bindPagerControls(prefix, pager, loader, { filterSelectId = null } = {}) {
   const prevBtn = document.getElementById(`${prefix}PrevBtn`);
   const nextBtn = document.getElementById(`${prefix}NextBtn`);
   const sizeSelect = document.getElementById(`${prefix}PageSize`);
+  const filterSelect = filterSelectId ? document.getElementById(filterSelectId) : null;
 
   prevBtn?.addEventListener("click", () => {
-    if (pager.page <= 0) return;
+    if (pager.loading || pager.page <= 0) return;
     pager.page -= 1;
     loader();
   });
 
   nextBtn?.addEventListener("click", () => {
-    if (!pager.hasNext) return;
+    if (pager.loading || !pager.hasNext) return;
     pager.page += 1;
     loader();
   });
@@ -87,11 +86,17 @@ export function bindPagerControls(prefix, pager, loader) {
     pager.page = 0;
     loader();
   });
+
+  filterSelect?.addEventListener("change", () => {
+    pager.page = 0;
+    loader();
+  });
 }
 
 export function resetPager(prefix, pager) {
   pager.page = 0;
   pager.hasNext = false;
+  pager.loading = false;
   updatePagerControls(prefix, pager, 0);
 }
 
@@ -111,6 +116,7 @@ export async function loadPaginatedTable(options) {
     errorText,
     emptyText,
     onError,
+    onRowsLoaded,
     renderRows,
   } = options;
   const tbody = document.getElementById(tbodyId);
@@ -120,13 +126,17 @@ export async function loadPaginatedTable(options) {
   }
 
   const seq = nextSeq(seqChannel);
+  pager.loading = true;
+  updatePagerControls(prefix, pager, 0);
   const pageParams = buildPageParams(pager);
   const { ok, data } = await fetchJson(buildUrl(pageParams), {
     headers: authHeaders(),
   });
   if (!isCurrentSeq(seqChannel, seq)) return;
+  pager.loading = false;
 
   if (!ok || !Array.isArray(data)) {
+    pager.hasNext = false;
     out(data);
     renderEmptyRow(tbody, colspan, errorText);
     updatePagerControls(prefix, pager, 0);
@@ -134,7 +144,7 @@ export async function loadPaginatedTable(options) {
     return;
   }
 
-  const { rows } = slicePageResult(data, pager);
+  const rows = slicePageResult(data, pager);
   if (rows.length === 0 && pager.page > 0) {
     pager.page -= 1;
     await loadPaginatedTable(options);
@@ -142,8 +152,10 @@ export async function loadPaginatedTable(options) {
   }
 
   updatePagerControls(prefix, pager, rows.length);
+  if (typeof onRowsLoaded === "function") onRowsLoaded(rows);
   if (rows.length === 0) {
     renderEmptyRow(tbody, colspan, emptyText);
+    return;
   }
   renderRows({ tbody, rows, role });
 }

@@ -215,6 +215,37 @@ class ListLlmModelsCheckTests(unittest.TestCase):
                     5,
                 )
 
+    def test_rejects_conflicting_cli_flags_and_non_positive_timeout(self) -> None:
+        env_path = self._write_env("LLM_PROVIDER=mock\n")
+        for extra_args, expected in (
+            (["--config-only", "--check"], "cannot be used together"),
+            (["--all", "--provider", "openai"], "cannot be used together"),
+            (["--timeout", "0"], "positive integer"),
+        ):
+            code, _, err = self._run_cli(["--env-file", str(env_path), *extra_args])
+            self.assertEqual(code, 1, f"expected exit 1 for {extra_args}")
+            self.assertIn(expected, err)
+
+    def test_fetch_gemini_models_handles_unexpected_payload_shape(self) -> None:
+        with mock.patch.object(llm_models, "_http_get_json", return_value=[]):
+            with self.assertRaisesRegex(RuntimeError, "non-object"):
+                llm_models.fetch_gemini_models(
+                    "https://generativelanguage.googleapis.com/v1beta",
+                    "fake-key",
+                    5,
+                )
+        with mock.patch.object(
+            llm_models, "_http_get_json", return_value={"models": None}
+        ):
+            self.assertEqual(
+                llm_models.fetch_gemini_models(
+                    "https://generativelanguage.googleapis.com/v1beta",
+                    "fake-key",
+                    5,
+                ),
+                [],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
