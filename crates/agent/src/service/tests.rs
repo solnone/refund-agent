@@ -21,10 +21,13 @@ use super::finalization::{
     FINALIZE_INSTRUCTION, build_finalization_messages, parse_decision_or_clarify,
     try_parse_decision,
 };
-use super::rig_agent::{MAX_TOOL_TURNS, format_timeout, is_slow_call};
 use super::tool_loop::{TurnToolOutcome, execute_read_only_calls, execute_turn_tool_calls};
 use super::usage::{LlmUsageAccumulator, LlmUsageSummary, record_call_usage_metrics};
 use super::*;
+use super::{
+    call_diagnostics::{format_timeout, is_slow_call},
+    rig_agent::MAX_TOOL_TURNS,
+};
 use crate::{
     intent::{RefundIntentDecision, RefundIntentEnvelope},
     tools::{CheckRefundPolicyTool, LookupOrderTool, SubmitRefundDecisionTool},

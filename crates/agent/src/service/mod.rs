@@ -2,6 +2,7 @@
 //! and deterministic offline `MockRefundAgent` exercising the exact same read-only tools.
 
 mod audit;
+mod call_diagnostics;
 mod factory;
 mod fallback;
 mod finalization;
