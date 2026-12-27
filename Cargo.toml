@@ -71,7 +71,7 @@ secrecy = "0.10"
 # Web API (Axum 0.8)
 axum = "0.8.9"
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = [
+tower-http = { version = "0.7", features = [
     "trace",
     "cors",
     "catch-panic",
@@ -79,8 +79,8 @@ tower-http = { version = "0.6", features = [
 ] }
 utoipa = { version = "6", features = ["axum_extras", "chrono", "uuid"] }
 utoipa-swagger-ui = { version = "10", features = ["axum"] }
-metrics = "0.24"
-metrics-exporter-prometheus = "0.16"
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 
 # Database & ORM (SeaORM 2.0)
 sea-orm = { version = "2.0.4", features = [
@@ -97,15 +97,16 @@ sea-orm-migration = { version = "2.0.4", features = [
 ] }
 
 # Auth, Cryptography & HTTP Client
-hmac = "0.12"
-sha1 = "0.10"
-sha2 = "0.10"
+hmac = "0.13"
+sha1 = "0.11"
+sha2 = "0.11"
 hex = "0.4"
-base64 = "0.22"
+base64 = "0.23"
 subtle = "2.6"
-argon2 = { version = "0.5", features = ["std"] }
-jsonwebtoken = "9"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+argon2 = "0.6"
+getrandom = "0.4"
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 
 # LLM Agent (Rig 0.47)
 rig-core = { version = "0.47.2", features = ["reqwest"] }
@@ -120,7 +121,7 @@ temporalio-macros = "1.4.0"
 temporalio-workflow = "1.4.0"
 
 # Benchmarking
-criterion = "0.5"
+criterion = "0.8"
 
 [profile.release]
 strip = "symbols"

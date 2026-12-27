@@ -1,7 +1,9 @@
 //! `Criterion` microbenchmarks for deterministic refund hot paths.
 
 use chrono::{Duration, Utc};
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use std::hint::black_box;
+
+use criterion::{Criterion, criterion_group, criterion_main};
 use domain::{
     ActorType, AuditLogEntry, Currency, Money, Order, OrderStatus, RefundPolicyConfig, UserRole,
     evaluate_refund_eligibility,

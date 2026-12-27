@@ -1,9 +1,8 @@
 //! Authenticated Encrypt-then-MAC cipher protecting stored TOTP shared secrets at rest.
 
-use argon2::password_hash::rand_core::{OsRng, RngCore as _};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use domain::DomainError;
-use hmac::{Hmac, Mac as _};
+use hmac::{Hmac, KeyInit, Mac as _};
 use secrecy::{ExposeSecret, SecretString};
 use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq as _;
@@ -77,7 +76,7 @@ impl MfaKeyMaterial {
         aad: &[u8],
     ) -> Result<Vec<u8>, DomainError> {
         let mut nonce = [0_u8; CIPHER_NONCE_LEN];
-        OsRng.fill_bytes(&mut nonce);
+        super::fill_csprng(&mut nonce)?;
 
         let ciphertext = apply_sha256_ctr(&self.enc_key, &nonce, plaintext);
         let tag = compute_mac_tag_with_aad(&self.mac_key, aad, &nonce, &ciphertext)?;

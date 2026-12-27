@@ -1,6 +1,6 @@
 //! Pure-Rust RFC 6238 TOTP (SHA-1, 6 digits, 30s period) and Encrypt-then-MAC secret storage.
 //!
-//! Zero `unsafe` code. Uses `argon2`'s `OsRng` for CSPRNG nonces/secrets, `hmac` + `sha1` for
+//! Zero `unsafe` code. Uses `getrandom` for CSPRNG nonces/secrets, `hmac` + `sha1` for
 //! RFC 4226/6238 HOTP/TOTP, `hmac` + `sha2` for domain-separated authenticated encryption, and
 //! `subtle::ConstantTimeEq` for all secret/tag/code comparisons.
 
@@ -9,9 +9,9 @@ mod cipher;
 #[cfg(test)]
 mod tests;
 
-use argon2::password_hash::rand_core::{OsRng, RngCore as _};
 use domain::DomainError;
-use hmac::{Hmac, Mac as _};
+use getrandom::{Error as RandomError, fill};
+use hmac::{Hmac, KeyInit, Mac as _};
 use sha1::Sha1;
 use subtle::ConstantTimeEq as _;
 
@@ -34,11 +34,20 @@ pub const TOTP_ISSUER: &str = "RefundAgentOps";
 
 const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
+/// Fills `buf` with cryptographically secure random bytes.
+pub(super) fn fill_csprng(buf: &mut [u8]) -> Result<(), DomainError> {
+    fill(buf)
+        .map_err(|err: RandomError| DomainError::Infrastructure(format!("CSPRNG failed: {err}")))
+}
+
 /// Generates a cryptographically random 160-bit TOTP shared secret.
-pub fn generate_totp_secret() -> Vec<u8> {
+///
+/// # Errors
+/// Returns [`DomainError::Infrastructure`] if the system CSPRNG fails.
+pub fn generate_totp_secret() -> Result<Vec<u8>, DomainError> {
     let mut secret = vec![0_u8; TOTP_SECRET_BYTES];
-    OsRng.fill_bytes(&mut secret);
-    secret
+    fill_csprng(&mut secret)?;
+    Ok(secret)
 }
 
 /// Encodes arbitrary bytes using RFC 4648 Base32 (uppercase, no padding).

@@ -3,14 +3,12 @@
 
 use argon2::{
     Argon2,
-    password_hash::{
-        PasswordHash, PasswordHasher as _, PasswordVerifier, SaltString, rand_core::OsRng,
-    },
+    password_hash::{PasswordHasher as _, PasswordVerifier, phc::PasswordHash},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use chrono::Utc;
 use domain::{DomainError, User, UserRole};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, decode_header, encode,
 };
@@ -100,9 +98,8 @@ pub struct PasswordService;
 impl PasswordService {
     /// Hashes a plaintext password using `Argon2id` with a fresh random salt.
     pub fn hash_password(plain: &SecretString) -> Result<String, DomainError> {
-        let salt = SaltString::generate(&mut OsRng);
         Argon2::default()
-            .hash_password(plain.expose_secret().as_bytes(), &salt)
+            .hash_password(plain.expose_secret().as_bytes())
             .map(|hash| hash.to_string())
             .map_err(|err| DomainError::Infrastructure(format!("password hashing failed: {err}")))
     }
@@ -114,7 +111,7 @@ impl PasswordService {
         })?;
         match Argon2::default().verify_password(plain.expose_secret().as_bytes(), &parsed) {
             Ok(()) => Ok(true),
-            Err(argon2::password_hash::Error::Password) => Ok(false),
+            Err(argon2::password_hash::Error::PasswordInvalid) => Ok(false),
             Err(err) => Err(DomainError::Infrastructure(format!(
                 "password verification failed: {err}"
             ))),
@@ -285,12 +282,12 @@ impl JwtService {
         let mut header = Header::new(Algorithm::HS256);
         header.kid = Some(self.primary_kid.clone());
 
-        encode(
-            &header,
-            &claims,
-            &EncodingKey::from_secret(self.primary_secret.expose_secret().as_bytes()),
-        )
-        .map_err(|err| DomainError::Infrastructure(format!("jwt encoding failed: {err}")))
+        let key = EncodingKey::from_secret(self.primary_secret.expose_secret().as_bytes())
+            .map_err(|err| {
+                DomainError::Infrastructure(format!("jwt encoding key failed: {err}"))
+            })?;
+        encode(&header, &claims, &key)
+            .map_err(|err| DomainError::Infrastructure(format!("jwt encoding failed: {err}")))
     }
 
     /// Validates signature (honoring `kid` rotation when present), issuer, audience, and expiration.
@@ -334,13 +331,11 @@ impl JwtService {
         token: &str,
         secret: &SecretString,
     ) -> Result<AuthClaims, DomainError> {
-        decode::<AuthClaims>(
-            token,
-            &DecodingKey::from_secret(secret.expose_secret().as_bytes()),
-            &self.validation,
-        )
-        .map(|data| data.claims)
-        .map_err(|err| DomainError::Unauthorized(format!("invalid or expired token: {err}")))
+        let key = DecodingKey::from_secret(secret.expose_secret().as_bytes())
+            .map_err(|err| DomainError::Unauthorized(format!("invalid jwt decoding key: {err}")))?;
+        decode::<AuthClaims>(token, &key, &self.validation)
+            .map(|data| data.claims)
+            .map_err(|err| DomainError::Unauthorized(format!("invalid or expired token: {err}")))
     }
 }
 

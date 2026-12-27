@@ -216,7 +216,7 @@ pub async fn mfa_enroll(
     TraceId(trace_id): TraceId,
 ) -> Result<Json<MfaEnrollResponse>, ApiError> {
     enforce_mfa_rate_limit(&state, &client_ip, claims.sub, "enroll", &trace_id).await?;
-    let secret = generate_totp_secret();
+    let secret = generate_totp_secret().map_api_err(&trace_id)?;
     let encrypted = state.mfa_cipher.encrypt(&secret).map_api_err(&trace_id)?;
     let user = state
         .users

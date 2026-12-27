@@ -52,7 +52,7 @@ fn verify_totp_code_honors_skew_window_and_rejects_bad_input() {
 
 #[test]
 fn base32_round_trips_and_rejects_invalid_characters() {
-    let secret = generate_totp_secret();
+    let secret = generate_totp_secret().unwrap();
     let encoded = encode_base32_nopad(&secret);
     assert_eq!(encoded.len(), 32);
     assert_eq!(decode_base32_nopad(&encoded).unwrap(), secret);
@@ -69,7 +69,7 @@ fn mfa_secret_cipher_round_trips_uses_random_nonces_and_rejects_tampering() {
     let key_b = SecretString::from("master-key-b-must-be-at-least-32-bytes".to_owned());
     let cipher_a = MfaSecretCipher::from_master_key(&key_a).unwrap();
     let cipher_b = MfaSecretCipher::from_master_key(&key_b).unwrap();
-    let secret = generate_totp_secret();
+    let secret = generate_totp_secret().unwrap();
 
     let enc1 = cipher_a.encrypt(&secret).unwrap();
     let enc2 = cipher_a.encrypt(&secret).unwrap();
@@ -100,7 +100,7 @@ fn mfa_secret_cipher_round_trips_uses_random_nonces_and_rejects_tampering() {
 fn mfa_secret_cipher_supports_key_rotation_and_legacy_format() {
     let key_1 = SecretString::from("mfa-rotation-key-one-at-least-32-bytes".to_owned());
     let key_2 = SecretString::from("mfa-rotation-key-two-at-least-32-bytes".to_owned());
-    let secret = generate_totp_secret();
+    let secret = generate_totp_secret().unwrap();
 
     let cipher_v1 = MfaSecretCipher::with_key_rotation("k1", &key_1, &[]).unwrap();
     let enc_v1 = cipher_v1.encrypt(&secret).unwrap();

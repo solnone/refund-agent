@@ -341,7 +341,7 @@ fn jwt_rejects_expired_wrong_issuer_wrong_audience_and_ttl_overflow() {
     ));
 
     let now = u64::try_from(Utc::now().timestamp()).unwrap();
-    let encoding_key = EncodingKey::from_secret(secret_str.as_bytes());
+    let encoding_key = EncodingKey::from_secret(secret_str.as_bytes()).unwrap();
     let header = Header::new(Algorithm::HS256);
 
     let expired_claims = AuthClaims {
@@ -2250,7 +2250,7 @@ fn jwt_service_supports_key_rotation_by_kid_and_rejects_unknown_kid() {
     let legacy_tok = encode(
         &Header::new(Algorithm::HS256),
         &legacy_claims,
-        &EncodingKey::from_secret(s1.expose_secret().as_bytes()),
+        &EncodingKey::from_secret(s1.expose_secret().as_bytes()).unwrap(),
     )
     .unwrap();
     assert_eq!(v2_svc.verify_token(&legacy_tok).unwrap().sub, user_id);

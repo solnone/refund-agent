@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use domain::{ActorType, DomainError, NewAuditLog};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
