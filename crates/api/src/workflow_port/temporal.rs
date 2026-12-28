@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use domain::{ApprovalDecisionKind, DomainError};
+use domain::{ApprovalDecisionKind, DomainError, redact_pii_string};
 use temporalio_client::{
     Client, WorkflowExecuteUpdateOptions, WorkflowIdReusePolicy, WorkflowQueryOptions,
     WorkflowStartOptions,
@@ -18,6 +18,18 @@ use workflows::{
 use super::WorkflowDispatcher;
 
 const TEMPORAL_RPC_TIMEOUT_SECS: u64 = 5;
+
+/// Scrubs PII before a customer message enters durable Temporal signal history.
+fn prepare_customer_signal(
+    signal_input: CustomerMessageSignal,
+    traceparent: Option<String>,
+) -> CustomerMessageSignal {
+    CustomerMessageSignal {
+        text: redact_pii_string(&signal_input.text),
+        traceparent,
+        ..signal_input
+    }
+}
 
 /// Live `Temporal` implementation of [`WorkflowDispatcher`].
 #[derive(Clone)]
@@ -49,14 +61,14 @@ impl TemporalWorkflowDispatcher {
         workflow_id: &str,
         event_id: &str,
         customer_line_id: &str,
-        mut signal_input: CustomerMessageSignal,
+        signal_input: CustomerMessageSignal,
     ) -> Result<String, DomainError> {
         let start_opts = WorkflowStartOptions::new(self.task_queue.clone(), workflow_id.to_owned())
             .id_reuse_policy(WorkflowIdReusePolicy::AllowDuplicate)
             .build();
 
         let traceparent = infrastructure::current_traceparent();
-        signal_input.traceparent.clone_from(&traceparent);
+        let signal_input = prepare_customer_signal(signal_input, traceparent.clone());
         let workflow_input = RefundWorkflowInput {
             customer_line_id: customer_line_id.to_owned(),
             trace_id: format!("line-{event_id}"),
@@ -229,5 +241,32 @@ impl WorkflowDispatcher for TemporalWorkflowDispatcher {
         check_temporal_health(&self.client, DEFAULT_TEMPORAL_READINESS_TIMEOUT)
             .await
             .map_err(DomainError::Infrastructure)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn customer_signal_is_redacted_before_serialization() {
+        let signal = CustomerMessageSignal {
+            event_id: "evt-1".to_owned(),
+            text: "訂單 ORD-2026-001 退款，聯絡 me@example.com 或 0912-345-678".to_owned(),
+            reply_token: Some("reply-token".to_owned()),
+            image_message_id: None,
+            traceparent: None,
+        };
+        let prepared = prepare_customer_signal(signal, Some("traceparent-1".to_owned()));
+
+        assert!(prepared.text.contains("ORD-2026-001"));
+        assert!(!prepared.text.contains("me@example.com"));
+        assert!(!prepared.text.contains("0912-345-678"));
+        assert!(prepared.text.contains("[REDACTED_EMAIL]"));
+        assert!(prepared.text.contains("[REDACTED_PHONE]"));
+        assert_eq!(prepared.traceparent.as_deref(), Some("traceparent-1"));
+        assert_eq!(prepared.reply_token.as_deref(), Some("reply-token"));
+        // Redaction is idempotent so the workflow's own scrub produces the same prompt.
+        assert_eq!(redact_pii_string(&prepared.text), prepared.text);
     }
 }
