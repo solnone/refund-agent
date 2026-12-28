@@ -336,17 +336,16 @@ impl NotificationOutboxService {
     /// Refreshes Prometheus queue depth gauges for all notification outbox statuses.
     async fn refresh_queue_metrics(&self) -> Result<(), DomainError> {
         let counts = self.repo.count_by_status().await?;
-        #[allow(clippy::cast_precision_loss)]
-        {
-            metrics::gauge!("notification_outbox_queue_depth", "status" => "pending")
-                .set(counts.pending as f64);
-            metrics::gauge!("notification_outbox_queue_depth", "status" => "processing")
-                .set(counts.processing as f64);
-            metrics::gauge!("notification_outbox_queue_depth", "status" => "sent")
-                .set(counts.sent as f64);
-            metrics::gauge!("notification_outbox_queue_depth", "status" => "dead_letter")
-                .set(counts.dead_letter as f64);
-        }
+        let set_gauge = |status: &'static str, count: u64| {
+            // Prometheus gauge values are f64; queue counts are bounded by database rows.
+            #[allow(clippy::cast_precision_loss)]
+            let value = count as f64;
+            metrics::gauge!("notification_outbox_queue_depth", "status" => status).set(value);
+        };
+        set_gauge("pending", counts.pending);
+        set_gauge("processing", counts.processing);
+        set_gauge("sent", counts.sent);
+        set_gauge("dead_letter", counts.dead_letter);
         Ok(())
     }
 

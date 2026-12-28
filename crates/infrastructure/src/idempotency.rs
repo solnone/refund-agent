@@ -30,6 +30,25 @@ fn expires_after(now: DateTime<Utc>, secs: i64) -> chrono::DateTime<chrono::Fixe
     (now + Duration::seconds(secs)).fixed_offset()
 }
 
+fn replay_or_in_progress(
+    status: IdempotencyStatus,
+    response_status: Option<i16>,
+    response_body: Option<Value>,
+    scope: &str,
+    key: &str,
+) -> Result<IdempotencyBeginResult, DomainError> {
+    match status {
+        IdempotencyStatus::InProgress => Err(DomainError::IdempotencyInProgress {
+            scope: scope.to_owned(),
+            key: key.to_owned(),
+        }),
+        IdempotencyStatus::Completed => Ok(IdempotencyBeginResult::Replay {
+            response_status: response_status.unwrap_or(200),
+            response_body: response_body.unwrap_or(Value::Null),
+        }),
+    }
+}
+
 /// `PostgreSQL`-backed idempotency store supporting concurrency locking and cached response replay.
 #[derive(Clone)]
 pub struct PgIdempotencyStore {
@@ -103,7 +122,7 @@ impl IdempotencyStore for PgIdempotencyStore {
                 continue;
             };
 
-            return handle_existing_locked_entry(
+            return handle_existing_locked_entry(ExistingLockedEntry {
                 tx,
                 row,
                 scope,
@@ -112,7 +131,7 @@ impl IdempotencyStore for PgIdempotencyStore {
                 lease_token,
                 now,
                 expires_at,
-            )
+            })
             .await;
         }
 
@@ -250,16 +269,13 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
                     key: key.to_owned(),
                 });
             }
-            return match existing.status {
-                IdempotencyStatus::InProgress => Err(DomainError::IdempotencyInProgress {
-                    scope: scope.to_owned(),
-                    key: key.to_owned(),
-                }),
-                IdempotencyStatus::Completed => Ok(IdempotencyBeginResult::Replay {
-                    response_status: existing.response_status.unwrap_or(200),
-                    response_body: existing.response_body.clone().unwrap_or(Value::Null),
-                }),
-            };
+            return replay_or_in_progress(
+                existing.status,
+                existing.response_status,
+                existing.response_body.clone(),
+                scope,
+                key,
+            );
         }
 
         let lease_token = Uuid::now_v7();
@@ -333,17 +349,30 @@ impl IdempotencyStore for InMemoryIdempotencyStore {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn handle_existing_locked_entry(
+struct ExistingLockedEntry<'a> {
     tx: sea_orm::DatabaseTransaction,
     row: idempotency_keys::Model,
-    scope: &str,
-    key: &str,
-    request_hash: &str,
+    scope: &'a str,
+    key: &'a str,
+    request_hash: &'a str,
     lease_token: Uuid,
     now: DateTime<Utc>,
     expires_at: chrono::DateTime<chrono::FixedOffset>,
+}
+
+async fn handle_existing_locked_entry(
+    entry: ExistingLockedEntry<'_>,
 ) -> Result<IdempotencyBeginResult, DomainError> {
+    let ExistingLockedEntry {
+        tx,
+        row,
+        scope,
+        key,
+        request_hash,
+        lease_token,
+        now,
+        expires_at,
+    } = entry;
     if row.expires_at.with_timezone(&Utc) <= now {
         let active = idempotency_keys::ActiveModel {
             scope: Set(scope.to_owned()),
@@ -380,16 +409,7 @@ async fn handle_existing_locked_entry(
         }
     };
     let _ = tx.rollback().await;
-    match status {
-        IdempotencyStatus::InProgress => Err(DomainError::IdempotencyInProgress {
-            scope: scope.to_owned(),
-            key: key.to_owned(),
-        }),
-        IdempotencyStatus::Completed => Ok(IdempotencyBeginResult::Replay {
-            response_status: row.response_status.unwrap_or(200),
-            response_body: row.response_body.unwrap_or(Value::Null),
-        }),
-    }
+    replay_or_in_progress(status, row.response_status, row.response_body, scope, key)
 }
 
 #[cfg(test)]

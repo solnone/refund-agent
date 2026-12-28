@@ -55,119 +55,125 @@ enum RefundCases {
     Id,
 }
 
-#[allow(clippy::too_many_lines)]
-async fn create_table(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    manager
-        .create_table(
-            Table::create()
-                .table(NotificationOutbox::Table)
-                .if_not_exists()
-                .col(
-                    ColumnDef::new(NotificationOutbox::Id)
-                        .uuid()
-                        .not_null()
-                        .primary_key(),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::DedupeKey)
-                        .string_len(255)
-                        .not_null()
-                        .unique_key(),
-                )
-                .col(ColumnDef::new(NotificationOutbox::CaseId).uuid().null())
-                .col(
-                    ColumnDef::new(NotificationOutbox::WorkflowId)
-                        .string_len(255)
-                        .null(),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::TraceId)
-                        .string_len(128)
-                        .not_null(),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::Channel)
-                        .string_len(32)
-                        .not_null(),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::EventKind)
-                        .string_len(64)
-                        .not_null(),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::RecipientId)
-                        .string_len(128)
-                        .not_null(),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::Message)
-                        .text()
-                        .not_null(),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::Status)
-                        .string_len(32)
-                        .not_null(),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::AttemptCount)
-                        .integer()
-                        .not_null()
-                        .default(0),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::MaxAttempts)
-                        .integer()
-                        .not_null()
-                        .default(10),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::NextAttemptAt)
-                        .timestamp_with_time_zone()
-                        .not_null(),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::LockedUntil)
-                        .timestamp_with_time_zone()
-                        .null(),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::LockedBy)
-                        .string_len(128)
-                        .null(),
-                )
-                .col(ColumnDef::new(NotificationOutbox::LastError).text().null())
-                .col(
-                    ColumnDef::new(NotificationOutbox::DeliveredVia)
-                        .string_len(32)
-                        .null(),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::SentAt)
-                        .timestamp_with_time_zone()
-                        .null(),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::CreatedAt)
-                        .timestamp_with_time_zone()
-                        .not_null(),
-                )
-                .col(
-                    ColumnDef::new(NotificationOutbox::UpdatedAt)
-                        .timestamp_with_time_zone()
-                        .not_null(),
-                )
-                .foreign_key(
-                    ForeignKey::create()
-                        .name("fk_notification_outbox_case_id")
-                        .from(NotificationOutbox::Table, NotificationOutbox::CaseId)
-                        .to(RefundCases::Table, RefundCases::Id)
-                        .on_delete(ForeignKeyAction::SetNull),
-                )
-                .to_owned(),
+fn add_identity_and_routing_columns(table: &mut TableCreateStatement) {
+    table
+        .col(
+            ColumnDef::new(NotificationOutbox::Id)
+                .uuid()
+                .not_null()
+                .primary_key(),
         )
-        .await
+        .col(
+            ColumnDef::new(NotificationOutbox::DedupeKey)
+                .string_len(255)
+                .not_null()
+                .unique_key(),
+        )
+        .col(ColumnDef::new(NotificationOutbox::CaseId).uuid().null())
+        .col(
+            ColumnDef::new(NotificationOutbox::WorkflowId)
+                .string_len(255)
+                .null(),
+        )
+        .col(
+            ColumnDef::new(NotificationOutbox::TraceId)
+                .string_len(128)
+                .not_null(),
+        )
+        .col(
+            ColumnDef::new(NotificationOutbox::Channel)
+                .string_len(32)
+                .not_null(),
+        )
+        .col(
+            ColumnDef::new(NotificationOutbox::EventKind)
+                .string_len(64)
+                .not_null(),
+        )
+        .col(
+            ColumnDef::new(NotificationOutbox::RecipientId)
+                .string_len(128)
+                .not_null(),
+        )
+        .col(
+            ColumnDef::new(NotificationOutbox::Message)
+                .text()
+                .not_null(),
+        );
+}
+
+fn add_delivery_and_audit_columns(table: &mut TableCreateStatement) {
+    table
+        .col(
+            ColumnDef::new(NotificationOutbox::Status)
+                .string_len(32)
+                .not_null(),
+        )
+        .col(
+            ColumnDef::new(NotificationOutbox::AttemptCount)
+                .integer()
+                .not_null()
+                .default(0),
+        )
+        .col(
+            ColumnDef::new(NotificationOutbox::MaxAttempts)
+                .integer()
+                .not_null()
+                .default(10),
+        )
+        .col(
+            ColumnDef::new(NotificationOutbox::NextAttemptAt)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .col(
+            ColumnDef::new(NotificationOutbox::LockedUntil)
+                .timestamp_with_time_zone()
+                .null(),
+        )
+        .col(
+            ColumnDef::new(NotificationOutbox::LockedBy)
+                .string_len(128)
+                .null(),
+        )
+        .col(ColumnDef::new(NotificationOutbox::LastError).text().null())
+        .col(
+            ColumnDef::new(NotificationOutbox::DeliveredVia)
+                .string_len(32)
+                .null(),
+        )
+        .col(
+            ColumnDef::new(NotificationOutbox::SentAt)
+                .timestamp_with_time_zone()
+                .null(),
+        )
+        .col(
+            ColumnDef::new(NotificationOutbox::CreatedAt)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .col(
+            ColumnDef::new(NotificationOutbox::UpdatedAt)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("fk_notification_outbox_case_id")
+                .from(NotificationOutbox::Table, NotificationOutbox::CaseId)
+                .to(RefundCases::Table, RefundCases::Id)
+                .on_delete(ForeignKeyAction::SetNull),
+        );
+}
+
+async fn create_table(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let mut table = Table::create()
+        .table(NotificationOutbox::Table)
+        .if_not_exists()
+        .to_owned();
+    add_identity_and_routing_columns(&mut table);
+    add_delivery_and_audit_columns(&mut table);
+    manager.create_table(table).await
 }
 
 async fn create_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {

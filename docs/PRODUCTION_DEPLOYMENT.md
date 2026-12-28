@@ -186,13 +186,25 @@ printf '%s\n' '<STRONG_PASSWORD_12_PLUS_CHARS>' | \
 docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
   sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > backup_refund_$(date +%F).dump
 
-# 備份 Temporal 資料庫
+# 備份 Temporal 主資料庫與 Visibility 資料庫（兩者為不同 DB，必須分別備份；
+# 若 TEMPORAL_VISIBILITY_DB 已自訂，請將下列 temporal_visibility 換成實際 DB 名稱）
 docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T temporal-postgres \
   sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > backup_temporal_$(date +%F).dump
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T temporal-postgres \
+  sh -c 'pg_dump -U "$POSTGRES_USER" -d temporal_visibility -Fc' > backup_temporal_visibility_$(date +%F).dump
 
-# 還原業務帳本資料庫（請先停止 api / worker）
+# 附件儲存亦須與上述資料庫備份一併保留版本與時間點（S3 啟用版本控制，或 local volume 另做快照）
+
+# 還原業務帳本資料庫（請先停止 api / worker 與入站流量）
 docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
   sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < backup_refund_YYYY-MM-DD.dump
+
+# 還原 Temporal 主資料庫與 Visibility 資料庫
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T temporal-postgres \
+  sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < backup_temporal_YYYY-MM-DD.dump
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T temporal-postgres \
+  sh -c 'pg_restore -U "$POSTGRES_USER" -d temporal_visibility --clean --if-exists' \
+  < backup_temporal_visibility_YYYY-MM-DD.dump
 ```
 
 正式還原時，先停止 API、Worker 與入站流量，再還原兩套 DB 和附件。重新啟動可執行退款的 Worker 前：

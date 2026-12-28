@@ -170,12 +170,7 @@ impl AuditChainMonitor {
                 if let Some(max_id) = self.shard_cursors.values().map(|s| s.last_id).max() {
                     self.last_verified_id = max_id;
                 }
-                #[allow(clippy::cast_precision_loss)]
-                {
-                    metrics::gauge!("audit_chain_verify_status").set(1.0);
-                    metrics::gauge!("audit_chain_last_verified_id")
-                        .set(self.last_verified_id as f64);
-                }
+                set_audit_chain_gauges(self.last_verified_id);
                 metrics::counter!("audit_chain_verified_entries_total")
                     .increment(report.checked_entries as u64);
                 if report.checked_entries > 0 {
@@ -239,8 +234,7 @@ impl AuditChainMonitor {
             .await
         {
             Ok(count) => {
-                #[allow(clippy::cast_precision_loss)]
-                metrics::gauge!("refund_cases_manual_review_backlog").set(count as f64);
+                set_gauge_from_u64("refund_cases_manual_review_backlog", count);
             }
             Err(err) => {
                 warn!(error = %err, "failed to refresh manual review backlog metric");
@@ -270,4 +264,19 @@ impl AuditChainMonitor {
             }
         })
     }
+}
+
+fn set_gauge_from_u64(name: &'static str, value: u64) {
+    // Prometheus gauge values are f64; ledger counters are bounded by persisted row counts.
+    #[allow(clippy::cast_precision_loss)]
+    let value = value as f64;
+    metrics::gauge!(name).set(value);
+}
+
+fn set_audit_chain_gauges(last_verified_id: i64) {
+    metrics::gauge!("audit_chain_verify_status").set(1.0);
+    set_gauge_from_u64(
+        "audit_chain_last_verified_id",
+        u64::try_from(last_verified_id).unwrap_or(0),
+    );
 }

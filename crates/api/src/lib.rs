@@ -141,6 +141,7 @@ async fn fallback_not_found(trace: crate::middleware::TraceId) -> Response {
 
 #[allow(clippy::needless_pass_by_value)] // Signature required by `CatchPanicLayer::custom`.
 fn handle_panic_response(err: Box<dyn std::any::Any + Send + 'static>) -> Response {
+    let err: &(dyn std::any::Any + Send) = err.as_ref();
     let detail = err
         .downcast_ref::<&str>()
         .copied()
