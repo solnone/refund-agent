@@ -11,6 +11,7 @@
 - Payment Gateway 架構與整合指南：[docs/PAYMENT_GATEWAY.md](docs/PAYMENT_GATEWAY.md)
 - Production Docker Compose 部署指南：[docs/PRODUCTION_DEPLOYMENT.md](docs/PRODUCTION_DEPLOYMENT.md)
 - 資料庫連線與查詢指南：[docs/DATABASE_QUERY_GUIDE.md](docs/DATABASE_QUERY_GUIDE.md)
+- Cargo 編譯快取與磁碟空間管理指南：[docs/CARGO_TARGET_DISK_USAGE.md](docs/CARGO_TARGET_DISK_USAGE.md)
 - 端對端演示腳本（跨平台 Windows / macOS / Linux）：[scripts/demo_e2e.py](scripts/demo_e2e.py)
 - LLM Provider 模型列表查詢腳本（跨平台 Windows / macOS / Linux）：[scripts/list_llm_models.py](scripts/list_llm_models.py)
 
