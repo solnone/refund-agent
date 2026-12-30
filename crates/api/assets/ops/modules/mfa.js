@@ -131,11 +131,7 @@ async function verifyEnrollment() {
   });
   out(data);
   if (!ok) {
-    setError(
-      status === 429
-        ? "嘗試次數過多，請稍後再試"
-        : "驗證碼錯誤，請確認驗證器時間後再試",
-    );
+    setError(status === 429 ? "嘗試次數過多，請稍後再試" : "驗證碼錯誤，請確認驗證器時間後再試");
     return;
   }
   resetMfaForms();
@@ -161,9 +157,7 @@ async function disableMfa() {
   });
   out(data);
   if (!ok) {
-    setError(
-      status === 429 ? "嘗試次數過多，請稍後再試" : "密碼或驗證碼錯誤，停用失敗",
-    );
+    setError(status === 429 ? "嘗試次數過多，請稍後再試" : "密碼或驗證碼錯誤，停用失敗");
     return;
   }
   resetMfaForms();
@@ -178,8 +172,15 @@ const mfaModal = createModalController({
   cancelBtnId: "closeMfaDialogBtn",
   onReset: resetMfaForms,
   onSetup: () => {
-    const { startEnrollBtn, copySecretBtn, secretValue, verifyForm, verifyBtn, disableForm, disableBtn } =
-      getMfaElements();
+    const {
+      startEnrollBtn,
+      copySecretBtn,
+      secretValue,
+      verifyForm,
+      verifyBtn,
+      disableForm,
+      disableBtn,
+    } = getMfaElements();
     startEnrollBtn?.addEventListener("click", () => withButtonBusy(startEnrollBtn, startEnroll));
     copySecretBtn?.addEventListener("click", async () => {
       const val = secretValue ? secretValue.textContent.trim() : "";

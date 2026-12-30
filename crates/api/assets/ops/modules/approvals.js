@@ -18,12 +18,7 @@ import {
   renderEmptyRow,
   resetPager,
 } from "./pagination.js";
-import {
-  canDecideTask,
-  canReadApprovals,
-  getActiveDetailTaskId,
-  getJwtToken,
-} from "./state.js";
+import { canDecideTask, canReadApprovals, getActiveDetailTaskId, getJwtToken } from "./state.js";
 
 const approvalsPager = createPagerState();
 let pendingDecision = null;
@@ -142,7 +137,7 @@ const decisionModal = createModalController({
               "Idempotency-Key": idemKey,
             }),
             body: JSON.stringify({ decision, note: note || null }),
-          }
+          },
         );
         out(data);
         if (ok) {

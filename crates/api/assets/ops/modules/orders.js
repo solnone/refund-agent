@@ -29,14 +29,18 @@ function resetRecentLineUsersSelect() {
 
 export function resetOrdersView() {
   resetRecentLineUsersSelect();
-  renderEmptyRow(document.getElementById("customerOrderRows"), 5, "請選擇或輸入顧客 LINE ID 後查詢");
+  renderEmptyRow(
+    document.getElementById("customerOrderRows"),
+    5,
+    "請選擇或輸入顧客 LINE ID 後查詢",
+  );
 }
 
 async function fetchRecentLineCustomerMap() {
   const discovered = new Map();
   const { ok, data } = await fetchJson(
     "/api/v1/audit-logs?actions=LINE_MESSAGE_RECEIVED,LINE_USER_FOLLOWED&order=desc&limit=200",
-    { headers: authHeaders() }
+    { headers: authHeaders() },
   );
   if (!ok) {
     return { ok: false, discovered, errorData: data };
@@ -93,7 +97,9 @@ export async function loadRecentLineCustomers() {
   }
   const currentUserRole = getCurrentUserRole();
   if (!canReadAuditLogs(currentUserRole)) {
-    out(`目前角色 (${currentUserRole}) 無權限讀取稽核紀錄，請改用 ADMIN / AUDITOR / FINANCE_APPROVER 登入，或手動輸入 customer_line_id。`);
+    out(
+      `目前角色 (${currentUserRole}) 無權限讀取稽核紀錄，請改用 ADMIN / AUDITOR / FINANCE_APPROVER 登入，或手動輸入 customer_line_id。`,
+    );
     return;
   }
 
@@ -106,7 +112,7 @@ export async function loadRecentLineCustomers() {
   }
 
   const sortedUsers = Array.from(discovered.values()).sort((a, b) =>
-    String(b.created_at).localeCompare(String(a.created_at))
+    String(b.created_at).localeCompare(String(a.created_at)),
   );
   renderRecentLineUsersSelect(sortedUsers, discovered);
 
@@ -136,7 +142,7 @@ export async function loadCustomerOrders() {
   const seq = nextSeq("orders");
   const { ok, data } = await fetchJson(
     `/api/v1/orders?customer_line_id=${encodeURIComponent(customerLineId)}`,
-    { headers: authHeaders() }
+    { headers: authHeaders() },
   );
   if (!isCurrentSeq("orders", seq)) return;
   if (!ok) {
@@ -157,7 +163,7 @@ export async function loadCustomerOrders() {
         <td>${escapeHtml(formatMoney(o.amount_minor, o.currency))} / ${escapeHtml(formatMoney(o.refunded_minor, o.currency))} / <strong>${escapeHtml(formatMoney(o.remaining_refundable_minor, o.currency))}</strong></td>
         <td><span class="muted">${escapeHtml(o.shipped_at || "—")}</span></td>
         <td><span class="muted">${escapeHtml(o.created_at)}</span></td>
-      </tr>`
+      </tr>`,
     )
     .join("");
 }

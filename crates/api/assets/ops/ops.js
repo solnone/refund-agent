@@ -286,7 +286,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const ACTION_HANDLERS = {
     inspect: (target) => {
       if (target.dataset.caseId && target.dataset.taskId) {
-        inspectCase(target.dataset.caseId, target.dataset.taskId, target.dataset.requiredRole || "");
+        inspectCase(
+          target.dataset.caseId,
+          target.dataset.taskId,
+          target.dataset.requiredRole || "",
+        );
       }
     },
     "inspect-case": (target) => {
@@ -297,7 +301,7 @@ document.addEventListener("DOMContentLoaded", () => {
     "retry-notification": (target) => {
       if (target.dataset.notificationId) {
         withButtonBusy(target, () =>
-          retryNotification(target.dataset.notificationId, target.dataset.caseId || "")
+          retryNotification(target.dataset.notificationId, target.dataset.caseId || ""),
         );
       }
     },
@@ -336,7 +340,7 @@ document.addEventListener("DOMContentLoaded", () => {
     "toggle-user-active": (target) => {
       if (target.dataset.userId) {
         withButtonBusy(target, () =>
-          patchUser(target.dataset.userId, { is_active: target.dataset.nextActive === "true" })
+          patchUser(target.dataset.userId, { is_active: target.dataset.nextActive === "true" }),
         );
       }
     },
@@ -354,7 +358,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.addEventListener("click", (event) => {
     const presetBtn = event.target.closest("button[data-order-preset]");
-    if (presetBtn && presetBtn.dataset.orderPreset) {
+    if (presetBtn?.dataset.orderPreset) {
       applyOrderPreset(presetBtn.dataset.orderPreset);
       return;
     }

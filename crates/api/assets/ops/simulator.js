@@ -17,7 +17,7 @@ async function sendSim() {
 async function sendSimImage() {
   const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
   const fileInput = document.getElementById("simImageFile");
-  const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+  const file = fileInput?.files?.[0] ?? null;
   if (!file) {
     out("請先選擇 JPEG / PNG / WebP 圖片檔案");
     return;

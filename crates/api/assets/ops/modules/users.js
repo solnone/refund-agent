@@ -7,12 +7,7 @@ import {
   renderEmptyRow,
   resetPager,
 } from "./pagination.js";
-import {
-  USER_ROLES,
-  canManageUsers,
-  getCurrentUserRole,
-  getJwtToken,
-} from "./state.js";
+import { canManageUsers, getCurrentUserRole, getJwtToken, USER_ROLES } from "./state.js";
 
 const usersPager = createPagerState();
 
@@ -42,7 +37,7 @@ export async function loadUsers() {
           const id = escapeHtml(u.id);
           const options = USER_ROLES.map(
             (role) =>
-              `<option value="${role}"${u.role === role ? " selected" : ""}>${role}</option>`
+              `<option value="${role}"${u.role === role ? " selected" : ""}>${role}</option>`,
           ).join("");
           const statusBadge = u.is_active
             ? '<span class="badge low">ACTIVE</span>'

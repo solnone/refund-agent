@@ -27,12 +27,7 @@ import {
 
 let activeDetailRequiredRole = "";
 
-const ALLOWED_IMAGE_MIME_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-]);
+const ALLOWED_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
 export function closeCaseDetail() {
   nextSeq("inspect");
@@ -100,7 +95,7 @@ export async function reconcileTransaction(txId, caseId) {
     {
       method: "POST",
       headers: authHeaders(),
-    }
+    },
   );
   out(data);
   if (ok) {
@@ -215,19 +210,25 @@ export async function inspectCase(caseId, taskId = "", requiredRole = "") {
   attEl.innerHTML = "";
   const results = await Promise.allSettled(
     attachments.map(async (att) => {
-      const contentRes = await fetchBlob(`/api/v1/attachments/${encodeURIComponent(att.id)}/content`, {
-        headers,
-      });
+      const contentRes = await fetchBlob(
+        `/api/v1/attachments/${encodeURIComponent(att.id)}/content`,
+        {
+          headers,
+        },
+      );
       if (!contentRes.ok || !contentRes.blob) {
         return { att, ok: false, status: contentRes.status };
       }
       const blob = contentRes.blob;
-      const mime = String(blob.type || "").split(";")[0].trim().toLowerCase();
+      const mime = String(blob.type || "")
+        .split(";")[0]
+        .trim()
+        .toLowerCase();
       if (!ALLOWED_IMAGE_MIME_TYPES.has(mime)) {
         return { att, ok: false, status: `unsupported mime: ${mime || "unknown"}` };
       }
       return { att, ok: true, blob };
-    })
+    }),
   );
   if (!isCurrentSeq("inspect", seq)) return;
   for (const settled of results) {

@@ -158,7 +158,7 @@ const manualResolveModal = createModalController({
               note,
               notify_customer: notifyCheckbox ? notifyCheckbox.checked : true,
             }),
-          }
+          },
         );
         out(data);
         if (ok) {

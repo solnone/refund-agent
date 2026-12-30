@@ -12,7 +12,7 @@ export const authHeaders = (extra = {}) => ({
 });
 
 export async function withButtonBusy(button, fn) {
-  if (button && button.disabled) return;
+  if (button?.disabled) return;
   if (button) button.disabled = true;
   try {
     return await fn();
@@ -96,13 +96,17 @@ export async function fetchBlob(url, options = {}) {
 }
 
 export const escapeHtml = (v) =>
-  String(v ?? "").replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-  }[c]));
+  String(v ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[c],
+  );
 
 export const out = (v) => {
   const el = document.getElementById("output");

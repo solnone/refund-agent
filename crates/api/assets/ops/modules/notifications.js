@@ -53,9 +53,7 @@ function updateBatchRetryButton() {
     return;
   }
   btn.disabled = batchRetrying;
-  btn.textContent = batchRetrying
-    ? "批次重送中..."
-    : `批次重送本頁異常通知 (${retryableCount})`;
+  btn.textContent = batchRetrying ? "批次重送中..." : `批次重送本頁異常通知 (${retryableCount})`;
 }
 
 export function initNotificationsPagination() {
@@ -83,8 +81,7 @@ export async function loadNotifications() {
     pager: notificationsPager,
     seqChannel: "notifications",
     canLoad: canReadApprovals,
-    buildUrl: (pageParams) =>
-      buildStatusPagedUrl("/api/v1/notifications", filterVal, pageParams),
+    buildUrl: (pageParams) => buildStatusPagedUrl("/api/v1/notifications", filterVal, pageParams),
     errorText: "載入通知佇列失敗",
     emptyText: "目前無符合條件的通知紀錄",
     onError: () => {
