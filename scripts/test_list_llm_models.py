@@ -18,9 +18,7 @@ import list_llm_models as llm_models  # noqa: E402
 
 class ListLlmModelsCheckTests(unittest.TestCase):
     def _write_env(self, content: str) -> Path:
-        tmp = tempfile.NamedTemporaryFile(
-            mode="w", suffix=".env", delete=False, encoding="utf-8"
-        )
+        tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".env", delete=False, encoding="utf-8")
         tmp.write(content)
         tmp.close()
         path = Path(tmp.name)
@@ -76,9 +74,7 @@ class ListLlmModelsCheckTests(unittest.TestCase):
 
     def test_check_mode_passes_when_configured_model_exists(self) -> None:
         env_path = self._write_env(
-            "LLM_PROVIDER=openai\n"
-            "OPENAI_API_KEY=sk-test-12345678\n"
-            "OPENAI_MODEL=gpt-6-luna\n"
+            "LLM_PROVIDER=openai\nOPENAI_API_KEY=sk-test-12345678\nOPENAI_MODEL=gpt-6-luna\n"
         )
         code, out, _ = self._run_cli(
             ["--env-file", str(env_path), "--check"],
@@ -90,9 +86,7 @@ class ListLlmModelsCheckTests(unittest.TestCase):
 
     def test_check_mode_fails_when_configured_model_missing(self) -> None:
         env_path = self._write_env(
-            "LLM_PROVIDER=openai\n"
-            "OPENAI_API_KEY=sk-test-12345678\n"
-            "OPENAI_MODEL=gpt-4o-deprecated\n"
+            "LLM_PROVIDER=openai\nOPENAI_API_KEY=sk-test-12345678\nOPENAI_MODEL=gpt-4o-deprecated\n"
         )
         code, out, _ = self._run_cli(
             ["--env-file", str(env_path), "--check"],
@@ -234,9 +228,7 @@ class ListLlmModelsCheckTests(unittest.TestCase):
                     "fake-key",
                     5,
                 )
-        with mock.patch.object(
-            llm_models, "_http_get_json", return_value={"models": None}
-        ):
+        with mock.patch.object(llm_models, "_http_get_json", return_value={"models": None}):
             self.assertEqual(
                 llm_models.fetch_gemini_models(
                     "https://generativelanguage.googleapis.com/v1beta",

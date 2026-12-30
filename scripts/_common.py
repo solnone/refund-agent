@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import os
 import sys
-from typing import Any
 import urllib.error
 import urllib.request
+from typing import Any
 
 ANSI_RED = "31"
 ANSI_GREEN = "32"
@@ -49,14 +49,8 @@ def http_json_request(
     if headers:
         req_headers.update(headers)
 
-    data = (
-        json.dumps(body, ensure_ascii=False).encode("utf-8")
-        if body is not None
-        else None
-    )
-    request = urllib.request.Request(
-        url, data=data, headers=req_headers, method=method
-    )
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+    request = urllib.request.Request(url, data=data, headers=req_headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read().decode("utf-8")

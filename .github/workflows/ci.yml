@@ -127,6 +127,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Lint Python scripts with Ruff
+        uses: astral-sh/ruff-action@v3
+        with:
+          args: check scripts/
+      - name: Check Python script formatting with Ruff
+        uses: astral-sh/ruff-action@v3
+        with:
+          args: format --check scripts/
       - name: Run Python script unit tests
         run: python -m unittest discover -s scripts -p "test_*.py" -v
       - name: Byte-compile Python scripts

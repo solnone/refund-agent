@@ -25,9 +25,11 @@ try:
         ANSI_GREEN,
         ANSI_RED,
         ANSI_YELLOW,
-        color as _color,
         configure_stdout,
         http_json_request,
+    )
+    from _common import (
+        color as _color,
     )
 except ImportError:
     from scripts._common import (  # type: ignore[no-redef]
@@ -35,9 +37,11 @@ except ImportError:
         ANSI_GREEN,
         ANSI_RED,
         ANSI_YELLOW,
-        color as _color,
         configure_stdout,
         http_json_request,
+    )
+    from scripts._common import (
+        color as _color,
     )
 
 
@@ -108,9 +112,7 @@ def normalize_provider(raw: str) -> str:
         return "sidrune"
     if value in ("mock", "openai", "gemini"):
         return value
-    raise ValueError(
-        f"Unsupported LLM_PROVIDER '{raw}', expected mock|openai|gemini|sidrune"
-    )
+    raise ValueError(f"Unsupported LLM_PROVIDER '{raw}', expected mock|openai|gemini|sidrune")
 
 
 def load_llm_config(env_path: Path) -> dict[str, Any]:
@@ -147,8 +149,7 @@ def load_llm_config(env_path: Path) -> dict[str, Any]:
             "sidrune": {
                 "api_key": get_var("SIDRUNE_API_KEY"),
                 "base_url": (
-                    get_var("SIDRUNE_BASE_URL")
-                    or PROVIDER_DEFAULTS["sidrune"]["base_url"]
+                    get_var("SIDRUNE_BASE_URL") or PROVIDER_DEFAULTS["sidrune"]["base_url"]
                 ).rstrip("/"),
                 "model": get_var("SIDRUNE_MODEL") or PROVIDER_DEFAULTS["sidrune"]["model"],
             },
@@ -200,9 +201,7 @@ def fetch_openai_compatible_models(
 MAX_GEMINI_PAGES = 50
 
 
-def fetch_gemini_models(
-    base_url: str, api_key: str, timeout: int
-) -> list[dict[str, Any]]:
+def fetch_gemini_models(base_url: str, api_key: str, timeout: int) -> list[dict[str, Any]]:
     models: list[dict[str, Any]] = []
     page_token: str | None = None
     seen_tokens: set[str] = set()
@@ -256,9 +255,7 @@ def fetch_gemini_models(
     return sorted(models, key=lambda m: m["id"])
 
 
-def fetch_provider_models(
-    provider: str, cfg: dict[str, Any], timeout: int
-) -> list[dict[str, Any]]:
+def fetch_provider_models(provider: str, cfg: dict[str, Any], timeout: int) -> list[dict[str, Any]]:
     api_key = cfg.get("api_key")
     if not api_key:
         env_key = f"{provider.upper()}_API_KEY"
@@ -277,7 +274,11 @@ def _suggest_alternatives(configured: str, available_ids: list[str], limit: int 
         (sum(1 for tok in tokens if tok in model_id.lower()), model_id)
         for model_id in available_ids
     ]
-    matched = [model_id for score, model_id in sorted(scored, key=lambda pair: (-pair[0], pair[1])) if score > 0]
+    matched = [
+        model_id
+        for score, model_id in sorted(scored, key=lambda pair: (-pair[0], pair[1]))
+        if score > 0
+    ]
     return (matched or available_ids)[:limit]
 
 
@@ -358,9 +359,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def resolve_targets(args: argparse.Namespace, config: dict[str, Any]) -> list[str]:
     if args.all:
         targets = [
-            name
-            for name in ("openai", "gemini", "sidrune")
-            if config["providers"][name]["api_key"]
+            name for name in ("openai", "gemini", "sidrune") if config["providers"][name]["api_key"]
         ]
         if args.check:
             for configured_provider in (
@@ -413,13 +412,9 @@ def _evaluate_provider(
     ):
         model_available = False
         supported = ", ".join(str(x) for x in matched_model["methods"])
-        unsupported_reason = (
-            f"model does not support generateContent (supported: {supported})"
-        )
+        unsupported_reason = f"model does not support generateContent (supported: {supported})"
     filtered_models = (
-        [m for m in all_models if filter_lower in m["id"].lower()]
-        if filter_lower
-        else all_models
+        [m for m in all_models if filter_lower in m["id"].lower()] if filter_lower else all_models
     )
     entry: dict[str, Any] = {
         "configured_model": configured,
@@ -506,7 +501,9 @@ def render_check(targets: list[str], results: dict[str, Any]) -> None:
             print(_color(f"[ERROR]   {name}: {configured} -> {entry['error']}", ANSI_RED))
         elif entry.get("model_available"):
             total = entry.get("total_available", len(entry.get("models", [])))
-            print(_color(f"[OK]      {name}: {configured} (found among {total} models)", ANSI_GREEN))
+            print(
+                _color(f"[OK]      {name}: {configured} (found among {total} models)", ANSI_GREEN)
+            )
         elif entry.get("reason"):
             print(_color(f"[MISSING] {name}: {configured} -> {entry['reason']}", ANSI_RED))
         else:
@@ -618,11 +615,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             )
             return 1
-        print(
-            _color(
-                "\nNo provider API keys are configured; nothing to query.", ANSI_YELLOW
-            )
-        )
+        print(_color("\nNo provider API keys are configured; nothing to query.", ANSI_YELLOW))
         return 0
 
     if args.check:

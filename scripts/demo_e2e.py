@@ -11,28 +11,36 @@ Compatible with Windows, macOS, and Linux using Python 3.9+ standard library onl
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+import sys
 import time
-from typing import Any, Sequence
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
 
 try:
     from _common import (
         ANSI_CYAN,
         ANSI_GREEN,
+        ANSI_RED,
         ANSI_YELLOW,
-        color as _color,
         configure_stdout,
         http_json_request,
+    )
+    from _common import (
+        color as _color,
     )
 except ImportError:
     from scripts._common import (  # type: ignore[no-redef]
         ANSI_CYAN,
         ANSI_GREEN,
+        ANSI_RED,
         ANSI_YELLOW,
-        color as _color,
         configure_stdout,
         http_json_request,
+    )
+    from scripts._common import (
+        color as _color,
     )
 
 DEFAULT_BASE_URL = "http://localhost:3000"
@@ -272,8 +280,7 @@ def run_workflow_and_approvals_demo(
     else:
         print(
             _color(
-                "Temporal status unavailable "
-                "(TEMPORAL_ENABLED=false or workflow not yet started).",
+                "Temporal status unavailable (TEMPORAL_ENABLED=false or workflow not yet started).",
                 ANSI_YELLOW,
             )
         )
@@ -291,10 +298,7 @@ def run_audit_verification_demo(client: ApiClient, auditor_token: str) -> None:
         "/api/v1/audit-logs/verify",
         headers=bearer_headers(auditor_token),
     )
-    print(
-        f"Audit Chain Valid: {verify['valid']} | "
-        f"Verified Entries: {verify['checked_entries']}"
-    )
+    print(f"Audit Chain Valid: {verify['valid']} | Verified Entries: {verify['checked_entries']}")
 
 
 def print_helpful_consoles(base_url: str) -> None:
